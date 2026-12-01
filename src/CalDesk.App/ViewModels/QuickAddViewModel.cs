@@ -1,0 +1,580 @@
+using System.Globalization;
+using CalDesk.App.Diagnostics;
+using CalDesk.App.Models;
+using CalDesk.App.Services;
+using CalDesk.CalDav.Calendar;
+using CalDesk.Core;
+using CalDesk.Core.Models;
+using CalDesk.Core.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace CalDesk.App.ViewModels;
+
+public enum RecurrencePick
+{
+    None,
+    Daily,
+    Weekly,
+    Monthly,
+
+    /// <summary>An existing rule that none of the creatable presets can represent
+    /// (e.g. INTERVAL&gt;1, COUNT/UNTIL, YEARLY, BYMONTHDAY). Editing keeps the stored rule
+    /// untouched instead of silently destroying it (CQ-001). Never offered when creating —
+    /// a new event has no rule to preserve.</summary>
+    Custom,
+}
+
+public sealed partial class QuickAddViewModel : ObservableObject
+{
+    private readonly EventService _events;
+    private readonly Func<string, bool> _confirmDelete;
+    private CalendarInfo? _editingCalendar;
+    private bool EditingWritable => _editingCalendar is { IsReadOnly: false, IsMissingOnServer: false };
+    private readonly List<CalendarInfo> _calendars;
+    private readonly AppSettings _settings;
+    private readonly SyncRunner _sync;
+    private CalendarEvent? _editing;
+
+    /// <summary>Once the user edits end date/time, stop auto-deriving end from start.</summary>
+    private bool _endUserEdited;
+
+    /// <summary>Suppress treating programmatic end updates as user edits.</summary>
+    private bool _suppressEndUserTracking;
+
+    /// <summary>True while InitializeFor* assigns fields (skip auto-end / normalize noise).</summary>
+    private bool _isInitializing;
+
+    /// <summary>Raised when the window should close: a cancel, or a save or deletion that has been
+    /// written locally. It is only ever raised while <see cref="IsBusy"/> is false, because the
+    /// window refuses to close while busy (v0.4.1: asking from inside the busy block left the
+    /// window open after a successful save, and a second click created a duplicate).</summary>
+    public event Action? RequestClose;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CalendarHint))]
+    private IReadOnlyList<CalendarInfo> _availableCalendars = [];
+
+    private static readonly RecurrencePick[] CreateRepeatOptions =
+        { RecurrencePick.None, RecurrencePick.Daily, RecurrencePick.Weekly, RecurrencePick.Monthly };
+
+    // Full set for editing: additionally offers Custom ("keep the existing rule as-is").
+    private static readonly RecurrencePick[] EditRepeatOptions = Enum.GetValues<RecurrencePick>();
+
+    /// <summary>Repeat choices for the combo box. Editing includes
+    /// <see cref="RecurrencePick.Custom"/> for rules no preset can represent; creating must
+    /// not offer it (there is no existing rule to keep).</summary>
+    public RecurrencePick[] RepeatOptions => IsEditing ? EditRepeatOptions : CreateRepeatOptions;
+
+    [ObservableProperty] private string _title = string.Empty;
+
+    [ObservableProperty] private DateTime _startDate = DateTime.Today;
+
+    /// <summary>Start time of day; null while the time field is incomplete (design D17).</summary>
+    [ObservableProperty] private TimeOnly? _startTime;
+
+    [ObservableProperty] private DateTime _endDate = DateTime.Today;
+
+    /// <summary>End time of day; null while the time field is incomplete (design D17).</summary>
+    [ObservableProperty] private TimeOnly? _endTime;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTime), nameof(StartLabel), nameof(EndLabel))]
+    private bool _isAllDay;
+
+    public bool HasTime => !IsAllDay;
+    public string StartLabel => IsAllDay ? "开始日期" : "开始时间";
+    public string EndLabel => IsAllDay ? "结束日期" : "结束时间";
+    public string WindowTitle => IsEditing ? "编辑事项" : "新建事项";
+    public string AdvancedLabel => HasAdvanced ? "收起选项 ▴" : "更多选项 ▾";
+    public string? CalendarHint => _editing?.SyncStatus == SyncStatus.Conflict ? "请先处理此事项的同步冲突"
+        : (IsEditing ? _editingCalendar : SelectedCalendar)?.IsMissingOnServer == true ? "此日历在服务器上不存在"
+        : (IsEditing ? _editingCalendar : SelectedCalendar)?.IsReadOnly == true ? "此日历为只读"
+        : AvailableCalendars.Count == 0 ? "没有可写日历，请在设置中检查日历"
+        : null;
+
+    public bool CanSave => !IsBusy && _editing?.SyncStatus != SyncStatus.Conflict
+        && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false };
+    public bool CanDelete => !IsBusy && IsEditing && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand))]
+    private bool _isBusy;
+
+    [ObservableProperty] private string _location = string.Empty;
+    [ObservableProperty] private string _reminderText = string.Empty;
+    [ObservableProperty] private RecurrencePick _repeat = RecurrencePick.None;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CalendarHint))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    private CalendarInfo? _selectedCalendar;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AdvancedLabel))]
+    private bool _hasAdvanced;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RepeatOptions), nameof(WindowTitle), nameof(CalendarHint))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand))]
+    private bool _isEditing;
+
+    /// <summary>User-visible validation message; null when ok.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _error;
+
+    public bool HasError => !string.IsNullOrEmpty(Error);
+
+    [ObservableProperty] private bool _startTimeInvalid;
+    [ObservableProperty] private bool _endTimeInvalid;
+    [ObservableProperty] private bool _rangeInvalid;
+
+    public QuickAddViewModel(EventService events, AppSettings settings, SyncRunner sync, List<CalendarInfo> calendars,
+        Func<string, bool>? confirmDelete = null)
+    {
+        _events = events;
+        _confirmDelete = confirmDelete ?? (_ => false);
+        _settings = settings;
+        _sync = sync;
+        _calendars = calendars;
+    }
+
+    public void InitializeForCreate(DateOnly dateHint, CalendarInfo? defaultCalendar)
+    {
+        _editing = null;
+        IsEditing = false;
+        _endUserEdited = false;
+        _isInitializing = true;
+        ClearValidation();
+
+        try
+        {
+            StartDate = dateHint.ToDateTime(TimeOnly.MinValue);
+            var now = DateTime.Now;
+            var hour = now.Minute >= 30 ? now.Hour + 1 : now.Hour;
+            var minute = now.Minute >= 30 ? 0 : 30;
+            if (hour >= 24)
+            {
+                hour = 23;
+                minute = 0;
+            }
+
+            StartTime = new TimeOnly(hour, minute);
+            ReminderText = _settings.DefaultReminderMinutes.ToString(CultureInfo.InvariantCulture);
+            AvailableCalendars = _calendars.Where(IsWritable).ToList();
+            SelectedCalendar = AvailableCalendars.FirstOrDefault(c => c.Id == defaultCalendar?.Id)
+                ?? AvailableCalendars.FirstOrDefault();
+            IsAllDay = false;
+            Location = string.Empty;
+            Title = string.Empty;
+            Repeat = RecurrencePick.None;
+            HasAdvanced = false;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+
+        ApplyDefaultEndFromStart();
+    }
+
+    public void InitializeForEdit(CalendarEvent evt)
+    {
+        _editing = evt;
+        _editingCalendar = _calendars.FirstOrDefault(c => c.Id == evt.CalendarId);
+        IsEditing = true;
+        _endUserEdited = true; // never clobber an existing event's end via start auto-inference
+        _isInitializing = true;
+        ClearValidation();
+
+        try
+        {
+            var tz = TimeZoneInfo.Local;
+            var startLocal = TimeZoneInfo.ConvertTime(evt.StartUtc, tz);
+            var endLocal = TimeZoneInfo.ConvertTime(evt.EndUtc, tz);
+            Title = evt.Summary;
+            IsAllDay = evt.IsAllDay;
+
+            StartDate = startLocal.Date;
+            StartTime = TimeOnly.FromTimeSpan(startLocal.TimeOfDay);
+
+            if (evt.IsAllDay)
+            {
+                // All-day DTEND is exclusive midnight → inclusive EndDate is the previous local day.
+                var inclusiveEnd = endLocal.Date.AddDays(-1);
+                EndDate = inclusiveEnd < StartDate ? StartDate : inclusiveEnd;
+                // Hidden while all-day but kept, so switching back to timed restores a value (D13).
+                EndTime = TimeOnly.MinValue;
+            }
+            else
+            {
+                EndDate = endLocal.Date;
+                EndTime = TimeOnly.FromTimeSpan(endLocal.TimeOfDay);
+            }
+
+            Location = evt.Location ?? string.Empty;
+            ReminderText = ReminderService.GetReminderMinutes(evt)?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+            var rule = evt.RecurrenceRule;
+            // Exact preset matches only; any other non-blank rule is one this dialog cannot
+            // represent (INTERVAL=2, COUNT/UNTIL, YEARLY, BYMONTHDAY, …). Show it as Custom
+            // and keep the stored rule verbatim on save — rewriting it from our subset would
+            // silently destroy the parts we cannot model (CQ-001).
+            Repeat = rule == "FREQ=DAILY;INTERVAL=1" ? RecurrencePick.Daily
+                   : rule == "FREQ=WEEKLY;INTERVAL=1;BYDAY=" + DayOfWeekCode(startLocal.DayOfWeek) ? RecurrencePick.Weekly
+                   : rule == "FREQ=MONTHLY;INTERVAL=1" ? RecurrencePick.Monthly
+                   : string.IsNullOrWhiteSpace(rule) ? RecurrencePick.None
+                   : RecurrencePick.Custom;
+            AvailableCalendars = _calendars.Where(c => IsWritable(c) || c.Id == evt.CalendarId).ToList();
+            SelectedCalendar = _editingCalendar;
+            // Expand advanced when editing a recurring event so repeat is visible.
+            HasAdvanced = Repeat != RecurrencePick.None;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+    }
+
+    partial void OnStartDateChanged(DateTime value)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        ClearValidation();
+        if (!_endUserEdited)
+        {
+            ApplyDefaultEndFromStart();
+        }
+    }
+
+    partial void OnStartTimeChanged(TimeOnly? value)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        ClearValidation();
+
+        // The time box reports null while its mask is incomplete; the end follows only until the
+        // user takes over that field (design D4).
+        if (_endUserEdited)
+        {
+            return;
+        }
+
+        if (value is null)
+        {
+            _suppressEndUserTracking = true;
+            EndTime = null;
+            _suppressEndUserTracking = false;
+            return;
+        }
+
+        ApplyDefaultEndFromStart();
+    }
+
+    partial void OnEndDateChanged(DateTime value)
+    {
+        if (_isInitializing || _suppressEndUserTracking)
+        {
+            return;
+        }
+
+        ClearValidation();
+        _endUserEdited = true;
+    }
+
+    partial void OnEndTimeChanged(TimeOnly? value)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        ClearValidation();
+        if (!_suppressEndUserTracking)
+        {
+            _endUserEdited = true;
+        }
+    }
+
+    partial void OnIsAllDayChanged(bool value)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        ClearValidation();
+        if (value)
+        {
+            // Spec: toggling all-day on defaults to a single inclusive day.
+            _suppressEndUserTracking = true;
+            EndDate = StartDate.Date;
+            _suppressEndUserTracking = false;
+            // Not a user "end edit" for timed auto-follow after they turn all-day off again.
+            _endUserEdited = false;
+        }
+        else if (EndTime is null && StartTime is not null)
+        {
+            // Switching back to timed with no end yet: restore the default duration (design §3.4).
+            ApplyDefaultEndFromStart();
+        }
+    }
+
+    partial void OnSelectedCalendarChanged(CalendarInfo? value)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        ClearValidation();
+    }
+
+    private void ApplyDefaultEndFromStart()
+    {
+        if (StartTime is not { } startTod)
+        {
+            return;
+        }
+
+        var duration = Math.Clamp(_settings.DefaultDurationMinutes, 5, 1440);
+        var startLocal = StartDate.Date.Add(startTod.ToTimeSpan());
+        var endLocal = startLocal.AddMinutes(duration);
+
+        _suppressEndUserTracking = true;
+        EndDate = endLocal.Date;
+        EndTime = TimeOnly.FromDateTime(endLocal);
+        _suppressEndUserTracking = false;
+    }
+
+    [RelayCommand]
+    private void More() => HasAdvanced = !HasAdvanced;
+
+    [RelayCommand]
+    private void SetReminder(string? value) => ReminderText = value ?? string.Empty;
+
+    [RelayCommand(CanExecute = nameof(CanSave))]
+    private async Task SaveAsync()
+    {
+        ClearValidation();
+
+        if (!CanSave || SelectedCalendar is not { } calendar)
+            return;
+
+        int? reminder = null;
+        if (!string.IsNullOrWhiteSpace(ReminderText))
+        {
+            if (!int.TryParse(ReminderText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes)
+                || minutes is < -10080 or > 10080)
+            {
+                SetValidation("提醒须为 −10080 到 10080 之间的整数（分钟），留空表示无提醒");
+                return;
+            }
+            reminder = minutes;
+        }
+
+        var tz = TimeZoneInfo.Local;
+        var startDateOnly = DateOnly.FromDateTime(StartDate);
+        var endDateOnly = DateOnly.FromDateTime(EndDate);
+
+        // The time box reports null while its mask is incomplete: name the empty field instead of
+        // surfacing the parser message (design §3.4).
+        if (!IsAllDay)
+        {
+            if (StartTime is null)
+            {
+                SetValidation("请输入开始时间", startTimeInvalid: true);
+                return;
+            }
+
+            if (EndTime is null)
+            {
+                SetValidation("请输入结束时间", endTimeInvalid: true);
+                return;
+            }
+
+            // EventTimeRange would accept equal times as a 24-hour event; the dialog rejects them (D14).
+            if (endDateOnly == startDateOnly && EndTime == StartTime)
+            {
+                SetValidation("结束时间必须晚于开始时间", endTimeInvalid: true);
+                return;
+            }
+        }
+
+        string? startTimeText = null;
+        string? endTimeText = null;
+        if (!IsAllDay && StartTime is { } startValue && EndTime is { } endValue)
+        {
+            startTimeText = TimeText.Format(startValue);
+            endTimeText = TimeText.Format(endValue);
+        }
+
+        var range = EventTimeRange.TryCompute(
+            IsAllDay,
+            startDateOnly,
+            endDateOnly,
+            startTimeText,
+            endTimeText,
+            tz);
+
+        if (range.Status != EventTimeRangeStatus.Ok)
+        {
+            SetValidation(
+                range.Message ?? "时间范围无效",
+                startTimeInvalid: range.StartTimeInvalid,
+                endTimeInvalid: range.EndTimeInvalid,
+                rangeInvalid: range.RangeInvalid || range.Status == EventTimeRangeStatus.RangeInvalid);
+            return;
+        }
+
+        // Overnight same-day push: surface the EndDate that was actually saved.
+        if (range.AdjustedEndDate is { } adjustedEnd)
+        {
+            _suppressEndUserTracking = true;
+            EndDate = adjustedEnd.ToDateTime(TimeOnly.MinValue);
+            _suppressEndUserTracking = false;
+        }
+
+        var startUtc = range.StartUtc;
+        var endUtc = range.EndUtc;
+
+        var evt = new CalendarEvent();
+        evt.Id = _editing?.Id ?? evt.Id;
+        evt.Uid = _editing?.Uid ?? $"{evt.Id}@caldesk";
+        evt.RemoteHref = _editing?.RemoteHref;
+        evt.ETag = _editing?.ETag;
+        evt.ICalendarData = _editing?.ICalendarData ?? string.Empty;
+        evt.Description = _editing?.Description;
+        evt.RecurrenceId = _editing?.RecurrenceId;
+        evt.SyncStatus = _editing?.SyncStatus ?? SyncStatus.NewLocal;
+        evt.CreatedAt = _editing?.CreatedAt ?? evt.CreatedAt;
+        evt.CalendarId = calendar.Id;
+        evt.Summary = string.IsNullOrWhiteSpace(Title) ? "（无标题）" : Title;
+        evt.Location = string.IsNullOrWhiteSpace(Location) ? null : Location;
+        evt.IsAllDay = IsAllDay;
+        evt.StartUtc = startUtc;
+        evt.EndUtc = endUtc;
+        evt.TimeZoneId = IsAllDay ? null : tz.Id;
+        evt.IsFloating = false;
+        evt.RecurrenceRule = Repeat switch
+        {
+            RecurrencePick.Daily => "FREQ=DAILY;INTERVAL=1",
+            RecurrencePick.Weekly => $"FREQ=WEEKLY;INTERVAL=1;BYDAY={DayOfWeekCode(startDateOnly.DayOfWeek)}",
+            RecurrencePick.Monthly => "FREQ=MONTHLY;INTERVAL=1",
+            RecurrencePick.Custom => _editing?.RecurrenceRule, // keep the server rule untouched (CQ-001)
+            _ => null, // None: the user explicitly chose "does not repeat"
+        };
+
+        evt.ReminderMinutes = reminder;
+
+        IsBusy = true;
+        try
+        {
+            // A local occurrence reads this payload before the first upload. Serialization also
+            // updates or removes its prior VALARM before the reminder service can read it.
+            evt.ICalendarData = IcalMapper.Serialize(evt);
+            if (_editing is null)
+                await _events.CreateAsync(evt);
+            else
+                await _events.UpdateAsync(evt);
+            await FinishMutationAsync();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Log(ex, "Saving calendar event");
+            SetValidation("保存事项失败：" + ex.Message);
+            return; // the window stays open so the user can correct the input and retry
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        RequestClose?.Invoke();
+    }
+
+    [RelayCommand]
+    private void Cancel()
+    {
+        if (!IsBusy)
+            RequestClose?.Invoke();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDelete))]
+    private async Task DeleteAsync()
+    {
+        if (!CanDelete || _editing is not { } current || !_confirmDelete(DeletePrompt(current)))
+            return;
+
+        IsBusy = true;
+        try
+        {
+            await _events.DeleteAsync(current.Id);
+            await FinishMutationAsync();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Log(ex, "Deleting calendar event");
+            SetValidation("删除事项失败：" + ex.Message);
+            return; // nothing was deleted: the window stays open
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+
+        RequestClose?.Invoke();
+    }
+
+    /// <summary>Explains the scope of a deletion before it is queued.</summary>
+    public static string DeletePrompt(CalendarEvent evt) => evt.IsRecurring
+        ? $"确定删除「{evt.Summary}」的整个重复系列？"
+        : $"确定删除「{evt.Summary}」？";
+
+    /// <summary>What follows a written save or deletion: the pending status is refreshed and a
+    /// background sync is started. It does not close the window: the caller does that once its
+    /// busy state is over (see <see cref="RequestClose"/>).</summary>
+    private async Task FinishMutationAsync()
+    {
+        await _sync.RefreshPendingStatusAsync();
+        _ = _sync.RunAsync();
+    }
+
+    private static bool IsWritable(CalendarInfo calendar) => !calendar.IsReadOnly && !calendar.IsMissingOnServer;
+
+    private void ClearValidation()
+    {
+        Error = null;
+        StartTimeInvalid = false;
+        EndTimeInvalid = false;
+        RangeInvalid = false;
+    }
+
+    private void SetValidation(
+        string message,
+        bool startTimeInvalid = false,
+        bool endTimeInvalid = false,
+        bool rangeInvalid = false)
+    {
+        Error = message;
+        StartTimeInvalid = startTimeInvalid;
+        EndTimeInvalid = endTimeInvalid;
+        RangeInvalid = rangeInvalid;
+    }
+
+    private static string DayOfWeekCode(DayOfWeek d) => d switch
+    {
+        DayOfWeek.Sunday => "SU",
+        DayOfWeek.Monday => "MO",
+        DayOfWeek.Tuesday => "TU",
+        DayOfWeek.Wednesday => "WE",
+        DayOfWeek.Thursday => "TH",
+        DayOfWeek.Friday => "FR",
+        DayOfWeek.Saturday => "SA",
+        _ => "MO",
+    };
+}

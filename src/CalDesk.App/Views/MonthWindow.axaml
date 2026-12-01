@@ -1,0 +1,334 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="CalDesk.App.Views.MonthWindow"
+        xmlns:vm="using:CalDesk.App.ViewModels"
+        xmlns:core="using:CalDesk.Core.Models"
+        xmlns:sys="using:System"
+        xmlns:ac="using:Avalonia.Data.Converters"
+        x:DataType="vm:MonthViewModel"
+        Title="CalDesk 月视图" Width="380" Height="640"
+        MinWidth="380"
+        Background="{DynamicResource SurfaceBrush}"
+        FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
+    <Window.KeyBindings>
+        <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding AddNewCommand}" CommandParameter="{Binding SelectedDate}" />
+        <KeyBinding Gesture="Ctrl+Left" Command="{Binding PrevMonthCommand}" />
+        <KeyBinding Gesture="Ctrl+Right" Command="{Binding NextMonthCommand}" />
+    </Window.KeyBindings>
+    <Window.Resources>
+        <!-- Sync badge of a detail row (see WeekWindow for the pattern; typed for this window). -->
+        <DataTemplate x:Key="MonthEventSyncBadge" x:DataType="core:OccurrenceItem">
+            <Panel VerticalAlignment="Center">
+                <!-- The text hides for clean, locally deleted and conflicting events; a conflict shows
+                     the 冲突 entry instead. -->
+                <TextBlock Classes="badge" Text="{Binding SyncBadge}" FontSize="{DynamicResource FontSmall}"
+                           Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,0,0"
+                           Classes.clean="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Clean}}"
+                           Classes.deleted="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.DeletedLocal}}"
+                           Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}">
+                    <TextBlock.Styles>
+                        <Style Selector="TextBlock.badge">
+                            <Setter Property="IsVisible" Value="True" />
+                        </Style>
+                        <Style Selector="TextBlock.badge.clean, TextBlock.badge.deleted, TextBlock.badge.conflict">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                    </TextBlock.Styles>
+                </TextBlock>
+                <Button Content="冲突" Margin="4,0,0,0" ToolTip.Tip="处理同步冲突"
+                        AutomationProperties.Name="处理同步冲突"
+                        Theme="{StaticResource GhostButton}" Foreground="{DynamicResource WarningBrush}"
+                        Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}"
+                        Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).Sync.ResolveConflictsCommand}">
+                    <Button.Styles>
+                        <Style Selector="Button">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                        <Style Selector="Button.conflict">
+                            <Setter Property="IsVisible" Value="True" />
+                        </Style>
+                    </Button.Styles>
+                </Button>
+            </Panel>
+        </DataTemplate>
+
+        <!-- One row of the selected day's detail: [colour dot | time range | summary], click opens the editor. -->
+        <DataTemplate x:Key="MonthDetailEvent" x:DataType="core:OccurrenceItem">
+            <DockPanel>
+                <ContentControl DockPanel.Dock="Right" Content="{Binding}"
+                                ContentTemplate="{StaticResource MonthEventSyncBadge}" />
+                <Button Theme="{StaticResource RowButton}" Margin="0,1"
+                        Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).EditCommand}"
+                        CommandParameter="{Binding EventId}" ToolTip.Tip="{Binding TooltipText}"
+                        AutomationProperties.Name="{Binding Summary}">
+                    <Border Padding="5,2" Margin="1" CornerRadius="4">
+                        <Grid ColumnDefinitions="Auto,Auto,*">
+                            <Border Grid.Column="0" Theme="{StaticResource CalendarDot}" VerticalAlignment="Center" Margin="0,2,5,2">
+                                <Border Background="{Binding Color, Converter={StaticResource ColorOrAccent}}" />
+                            </Border>
+                            <!-- Time range -->
+                            <TextBlock Grid.Column="1" Text="{Binding TimeRangeLabel}"
+                                       FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource AccentTextBrush}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
+                            <!-- Summary -->
+                            <TextBlock Grid.Column="2" Classes.ongoing="{Binding IsOngoing}"
+                                       Text="{Binding Summary}" FontSize="{DynamicResource FontBody}"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center">
+                                <TextBlock.Styles>
+                                    <Style Selector="TextBlock.ongoing">
+                                        <Setter Property="FontWeight" Value="Bold" />
+                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                    </Style>
+                                </TextBlock.Styles>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
+                </Button>
+            </DockPanel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <!-- The card surface draws nothing of its own: no border, no rounding. The native frame (DWM
+         border, shadow and rounded corners) is the only one. The code-behind writes the padding
+         on Opened: the base whitespace minus the native frame insets, so the content lies as far
+         from the window's outer edge on every side (WindowFrameInsets). -->
+    <Border Name="RootBorder" Background="{DynamicResource SurfaceBrush}" Padding="13">
+        <Grid Name="ShellGrid" RowDefinitions="Auto,*">
+
+            <!-- Title strip: the whole top whitespace drags the window like a title bar would.
+                 Transparent, but hit-testable; the code-behind sets its height and stretches it
+                 over the side padding (negative margins), so it spans the full window width. -->
+            <Border Grid.Row="0" Name="TitleStrip" Height="13" Background="Transparent" PointerPressed="OnHeaderPressed" />
+
+            <Grid Grid.Row="1" Name="RootGrid" ColumnDefinitions="*" RowDefinitions="Auto,Auto,3*,Auto,2*,Auto">
+                <!-- rows: header, weekday headers, month grid (MinHeight via ComputeBottomLimits),
+                     hairline (M5), day detail (Min/MaxHeight via ComputeBottomLimits), status -->
+
+                <!-- header: ‹ MonthHeader › (center, underneath) | 今天 (left, on top) | 周/月 toggle (right, on top) -->
+                <Border Grid.Row="0" Name="HeaderBand" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="10,6" Margin="0,0,0,8"
+                        PointerPressed="OnHeaderPressed">
+                    <Grid>
+                        <!-- 标题：占满整行宽度，严格居中；放最底层 -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ZIndex="0">
+                            <Button Content="‹" Theme="{StaticResource GhostButton}" Command="{Binding PrevMonthCommand}" ToolTip.Tip="上一月（Ctrl+←）" AutomationProperties.Name="上一月" Margin="0,0,2,0" />
+                            <TextBlock Text="{Binding MonthHeader}" FontSize="{DynamicResource FontHeader}" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="4,0" />
+                            <Button Content="›" Theme="{StaticResource GhostButton}" Command="{Binding NextMonthCommand}" ToolTip.Tip="下一月（Ctrl+→）" AutomationProperties.Name="下一月" Margin="2,0,0,0" />
+                        </StackPanel>
+                        <!-- 左：今天，贴左、置顶 -->
+                        <Button Content="今天" Theme="{StaticResource GhostButton}" Command="{Binding TodayCommand}"
+                                HorizontalAlignment="Left" VerticalAlignment="Center" ZIndex="1" />
+                        <!-- 右：周/月 toggle，贴右、置顶 -->
+                        <Border Background="{DynamicResource HoverOverlayBrush}" CornerRadius="7" Padding="2"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" ZIndex="1">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="周" Theme="{StaticResource ToggleSegment}" ToolTip.Tip="切换至周视图"
+                                        AutomationProperties.Name="切换至周视图" Click="OnBackToWeek" />
+                                <Button Content="月" Theme="{StaticResource ToggleSegmentActive}" IsEnabled="False" ToolTip.Tip="月视图" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- weekday header row -->
+                <ItemsControl Grid.Row="1" ItemsSource="{Binding WeekdayHeaders}" Margin="0,0,0,2">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Rows="1" Columns="7" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="sys:String">
+                            <TextBlock Text="{Binding}" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" HorizontalAlignment="Center" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- month grid: 5–6 equal-height rows (weeks); each row = 7 day cells -->
+                <ItemsControl Grid.Row="2" ItemsSource="{Binding Month.Weeks}" VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Rows="{Binding Month.Weeks.Count}" Columns="1" VerticalAlignment="Stretch" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="core:MonthWeek">
+                            <ItemsControl ItemsSource="{Binding Days}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Rows="1" Columns="7" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="core:MonthDay">
+                                        <Border Classes="daycell" Margin="1" Padding="3,2" CornerRadius="4" ClipToBounds="True">
+                                            <!-- The "selected" class replaces the cell background (class style, not a
+                                                 local value); unset values on either side leave it unselected. -->
+                                            <Classes.selected>
+                                                <MultiBinding Converter="{StaticResource DateEqualsConverter}">
+                                                    <Binding Path="Date" />
+                                                    <Binding Path="$parent[Window].((vm:MonthViewModel)DataContext).SelectedDate" />
+                                                </MultiBinding>
+                                            </Classes.selected>
+                                            <Border.Styles>
+                                                <Style Selector="Border.daycell">
+                                                    <Setter Property="Background" Value="{DynamicResource DayCardBrush}" />
+                                                </Style>
+                                                <Style Selector="Border.daycell.selected">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                </Style>
+                                            </Border.Styles>
+                                            <Grid ColumnDefinitions="*" RowDefinitions="Auto,*,Auto">
+                                                <Button Grid.RowSpan="3" Theme="{StaticResource RowButton}"
+                                                        AutomationProperties.Name="{Binding Date, StringFormat='{}{0:yyyy年M月d日}'}"
+                                                        Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).SelectDayCommand}"
+                                                        CommandParameter="{Binding Date}" />
+                                                <TextBlock Grid.Row="0" Classes="daynumber" Classes.outofmonth="{Binding !IsInMonth}" Classes.today="{Binding IsToday}"
+                                                           Text="{Binding Day}" IsHitTestVisible="False"
+                                                           HorizontalAlignment="Center" FontSize="{DynamicResource FontSmall}">
+                                                    <TextBlock.Styles>
+                                                        <Style Selector="TextBlock.daynumber.outofmonth">
+                                                            <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+                                                        </Style>
+                                                        <Style Selector="TextBlock.daynumber.today">
+                                                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                                            <Setter Property="FontWeight" Value="Bold" />
+                                                            <Setter Property="TextDecorations" Value="Underline" />
+                                                        </Style>
+                                                    </TextBlock.Styles>
+                                                </TextBlock>
+                                                <ItemsControl Grid.Row="1" ItemsSource="{Binding Preview}" ClipToBounds="True">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="core:MonthOccurrence">
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right" Content="!" ToolTip.Tip="处理同步冲突"
+                                                                        AutomationProperties.Name="处理同步冲突"
+                                                                        Theme="{StaticResource GhostButton}" Foreground="{DynamicResource WarningBrush}"
+                                                                        Padding="2,0" FontSize="{DynamicResource FontMonthCell}"
+                                                                        Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}"
+                                                                        Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).Sync.ResolveConflictsCommand}">
+                                                                    <Button.Styles>
+                                                                        <Style Selector="Button">
+                                                                            <Setter Property="IsVisible" Value="False" />
+                                                                        </Style>
+                                                                        <Style Selector="Button.conflict">
+                                                                            <Setter Property="IsVisible" Value="True" />
+                                                                        </Style>
+                                                                    </Button.Styles>
+                                                                </Button>
+                                                                <!-- Tapping a preview row selects the day (it does not open the editor). -->
+                                                                <Button Theme="{StaticResource RowButton}" Focusable="False" ToolTip.Tip="{Binding TooltipText}"
+                                                                        Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).SelectDayCommand}"
+                                                                        CommandParameter="{Binding $parent[ItemsControl].((core:MonthDay)DataContext).Date}">
+                                                                    <DockPanel>
+                                                                        <Border DockPanel.Dock="Left" Theme="{StaticResource CalendarDot}" Width="4" Height="4" Margin="0,0,2,0"
+                                                                                VerticalAlignment="Center">
+                                                                            <Border Background="{Binding Color, Converter={StaticResource ColorOrAccent}}" />
+                                                                        </Border>
+                                                                        <TextBlock DockPanel.Dock="Right" Classes="mark" Classes.pending="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.NewLocal}}"
+                                                                                   Classes.modified="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.ModifiedLocal}}"
+                                                                                   Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}"
+                                                                                   Classes.error="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Error}}"
+                                                                                   FontSize="{DynamicResource FontMonthCell}" Margin="1,0,0,0">
+                                                                            <TextBlock.Styles>
+                                                                                <Style Selector="TextBlock.mark">
+                                                                                    <Setter Property="IsVisible" Value="False" />
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                                                </Style>
+                                                                                <Style Selector="TextBlock.mark.pending, TextBlock.mark.modified">
+                                                                                    <Setter Property="Text" Value="…" />
+                                                                                    <Setter Property="ToolTip.Tip" Value="待上传" />
+                                                                                    <Setter Property="IsVisible" Value="True" />
+                                                                                </Style>
+                                                                                <Style Selector="TextBlock.mark.conflict">
+                                                                                    <Setter Property="Text" Value="!" />
+                                                                                    <Setter Property="ToolTip.Tip" Value="同步冲突：点开事项后处理" />
+                                                                                    <Setter Property="IsVisible" Value="True" />
+                                                                                </Style>
+                                                                                <Style Selector="TextBlock.mark.error">
+                                                                                    <Setter Property="Text" Value="!" />
+                                                                                    <Setter Property="ToolTip.Tip" Value="同步失败：点开事项后查看" />
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                                    <Setter Property="IsVisible" Value="True" />
+                                                                                </Style>
+                                                                            </TextBlock.Styles>
+                                                                        </TextBlock>
+                                                                        <TextBlock Text="{Binding Summary}" FontSize="{DynamicResource FontMonthCell}" TextTrimming="CharacterEllipsis" />
+                                                                    </DockPanel>
+                                                                </Button>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Grid.Row="2" Text="{Binding OverflowCount, StringFormat='+{0}'}" FontSize="{DynamicResource FontMonthCell}"
+                                                           Foreground="{DynamicResource MutedForegroundBrush}" IsHitTestVisible="False"
+                                                           IsVisible="{Binding HasOverflow}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- M5: static hairline (GridSplitter removed) -->
+                <Border Grid.Row="3" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Margin="0,2" />
+
+                <!-- bottom day-detail: header line + per-day ＋, then the day's events.
+                     Below 500 DIP window width a single column shows AllEvents; from 500 DIP two columns
+                     show LeftEvents / RightEvents. -->
+                <ScrollViewer Grid.Row="4" Theme="{StaticResource SlimScrollViewer}" VerticalScrollBarVisibility="Auto" Padding="2,0,6,0">
+                    <StackPanel Margin="0,1,0,0">
+                        <Grid Margin="0,0,0,4" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{Binding SelectedDay.Header, FallbackValue=日期详情}"
+                                       FontWeight="SemiBold" FontSize="{DynamicResource FontBody}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="＋" AutomationProperties.Name="为该日新建事项" ToolTip.Tip="为该日新增"
+                                    Theme="{StaticResource AddButton}"
+                                    Command="{Binding AddNewCommand}" CommandParameter="{Binding SelectedDate}"
+                                    IsVisible="{Binding SelectedDate, Converter={x:Static ac:ObjectConverters.IsNotNull}}" />
+                        </Grid>
+
+                        <!-- Detail is loading. -->
+                        <TextBlock Text="正在加载日期详情…" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" Margin="2,2,0,0"
+                                   IsVisible="{Binding SelectedDay, Converter={x:Static ac:ObjectConverters.IsNull}}" />
+
+                        <!-- day body (visible only when SelectedDate is set) -->
+                        <StackPanel IsVisible="{Binding SelectedDay, Converter={x:Static ac:ObjectConverters.IsNotNull}}">
+                            <UniformGrid Rows="1" Margin="0,0,0,2">
+                                <ItemsControl ItemTemplate="{StaticResource MonthDetailEvent}" Classes.wide="{Binding $parent[Window].Bounds.Width, Converter={StaticResource MinimumWidth}, ConverterParameter=500}">
+                                    <ItemsControl.Styles>
+                                        <Style Selector="ItemsControl">
+                                            <Setter Property="ItemsSource" Value="{Binding SelectedDay.AllEvents}" />
+                                        </Style>
+                                        <Style Selector="ItemsControl.wide">
+                                            <Setter Property="ItemsSource" Value="{Binding SelectedDay.LeftEvents}" />
+                                        </Style>
+                                    </ItemsControl.Styles>
+                                </ItemsControl>
+                                <ItemsControl ItemsSource="{Binding SelectedDay.RightEvents}" ItemTemplate="{StaticResource MonthDetailEvent}"
+                                              IsVisible="{Binding $parent[Window].Bounds.Width, Converter={StaticResource MinimumWidth}, ConverterParameter=500}" />
+                            </UniformGrid>
+
+                            <!-- in-month empty-day hint -->
+                            <TextBlock Text="该日无事项" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" Margin="2,2,0,0"
+                                       IsVisible="{Binding SelectedDay.IsEmpty}" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- status + resize grip (今天 lives in the header) -->
+                <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+                    <ContentControl Content="{Binding Sync}" ContentTemplate="{StaticResource SyncStatusButton}" />
+                    <!-- Bottom-right grip for the borderless resizable window. -->
+                    <Border Grid.Column="1" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
+                            Cursor="BottomRightCorner" VerticalAlignment="Bottom" Background="Transparent"
+                            PointerPressed="OnResizeGrip" ToolTip.Tip="拖动调整大小">
+                        <Path Data="M 2,12 L 12,2 M 7,12 L 12,7" Stroke="{DynamicResource MutedForegroundBrush}" StrokeThickness="1" />
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

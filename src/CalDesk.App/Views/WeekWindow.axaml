@@ -1,0 +1,254 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="CalDesk.App.Views.WeekWindow"
+        xmlns:vm="using:CalDesk.App.ViewModels"
+        xmlns:core="using:CalDesk.Core.Models"
+        xmlns:controls="using:CalDesk.App.Controls"
+        x:DataType="vm:WeekViewModel"
+        Title="CalDesk" Width="330" Height="600"
+        MinWidth="320" MinHeight="500"
+        Background="{DynamicResource SurfaceBrush}"
+        FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
+    <Window.KeyBindings>
+        <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding AddNewCommand}" />
+        <KeyBinding Gesture="Ctrl+Left" Command="{Binding PrevWeekCommand}" />
+        <KeyBinding Gesture="Ctrl+Right" Command="{Binding NextWeekCommand}" />
+    </Window.KeyBindings>
+    <Window.Resources>
+        <!-- Delete menu. The popup is not part of the window tree (§5), so the owning row hands the
+             menu what it needs when it is requested (OnEventRowContextRequested names the row as
+             PlacementTarget, which Avalonia does not set by itself): the window's DeleteCommand
+             (Tag) and the event id (the row's DataContext). -->
+        <ContextMenu x:Key="WeekEventMenu">
+            <MenuItem Header="删除事项"
+                      Command="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                      CommandParameter="{Binding PlacementTarget.((core:OccurrenceItem)DataContext).EventId, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+        </ContextMenu>
+
+        <!-- Sync badge of an occurrence row: the pending / failed text, plus the 冲突 entry that opens
+             the sync status window. Typed for this window (it needs the week view model's Sync). -->
+        <DataTemplate x:Key="WeekEventSyncBadge" x:DataType="core:OccurrenceItem">
+            <Panel VerticalAlignment="Center">
+                <!-- The text hides for clean, locally deleted and conflicting events; a conflict shows
+                     the 冲突 entry instead. -->
+                <TextBlock Classes="badge" Text="{Binding SyncBadge}" FontSize="{DynamicResource FontSmall}"
+                           Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,0,0"
+                           Classes.clean="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Clean}}"
+                           Classes.deleted="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.DeletedLocal}}"
+                           Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}">
+                    <TextBlock.Styles>
+                        <Style Selector="TextBlock.badge">
+                            <Setter Property="IsVisible" Value="True" />
+                        </Style>
+                        <Style Selector="TextBlock.badge.clean, TextBlock.badge.deleted, TextBlock.badge.conflict">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                    </TextBlock.Styles>
+                </TextBlock>
+                <Button Content="冲突" Margin="4,0,0,0" ToolTip.Tip="处理同步冲突"
+                        AutomationProperties.Name="处理同步冲突"
+                        Theme="{StaticResource GhostButton}" Foreground="{DynamicResource WarningBrush}"
+                        Classes.conflict="{Binding SyncStatus, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static core:SyncStatus.Conflict}}"
+                        Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).Sync.ResolveConflictsCommand}">
+                    <Button.Styles>
+                        <Style Selector="Button">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                        <Style Selector="Button.conflict">
+                            <Setter Property="IsVisible" Value="True" />
+                        </Style>
+                    </Button.Styles>
+                </Button>
+            </Panel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <!-- The card surface draws nothing of its own: no border, no rounding. The native frame (DWM
+         border, shadow and rounded corners) is the only one. The code-behind writes the padding
+         on Opened: the base whitespace minus the native frame insets, so the content lies as far
+         from the window's outer edge on every side (WindowFrameInsets). -->
+    <Border Name="RootBorder" Background="{DynamicResource SurfaceBrush}" Padding="15">
+        <Grid Name="ShellGrid" RowDefinitions="Auto,*">
+
+            <!-- Title strip: the whole top whitespace drags the window like a title bar would.
+                 Transparent, but hit-testable; the code-behind sets its height and stretches it
+                 over the side padding (negative margins), so it spans the full window width. -->
+            <Border Grid.Row="0" Name="TitleStrip" Height="15" Background="Transparent" PointerPressed="OnHeaderPressed" />
+
+            <Grid Grid.Row="1" ColumnDefinitions="*" RowDefinitions="Auto,*,Auto">
+
+                <!-- header: 今天 (left) | ‹ WeekHeader › (center) | 周/月 toggle (right), on a soft band -->
+                <Border Grid.Row="0" Name="HeaderBand" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="10,6" Margin="0,0,0,10"
+                        PointerPressed="OnHeaderPressed">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Button Content="今天" Theme="{StaticResource GhostButton}" Command="{Binding TodayCommand}"
+                                HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        <DockPanel Grid.Column="1" Margin="4,0">
+                            <Button DockPanel.Dock="Left" Content="‹" Theme="{StaticResource GhostButton}"
+                                    Command="{Binding PrevWeekCommand}" ToolTip.Tip="上一周（Ctrl+←）" AutomationProperties.Name="上一周" />
+                            <Button DockPanel.Dock="Right" Content="›" Theme="{StaticResource GhostButton}"
+                                    Command="{Binding NextWeekCommand}" ToolTip.Tip="下一周（Ctrl+→）" AutomationProperties.Name="下一周" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WeekHeader}" FontSize="{DynamicResource FontBody}"
+                                           FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding WeekRangeLabel}" FontSize="{DynamicResource FontSmall}"
+                                           Foreground="{DynamicResource MutedForegroundBrush}" TextAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Grid.Column="2" Background="{DynamicResource HoverOverlayBrush}" CornerRadius="7" Padding="2"
+                                HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="周" Theme="{StaticResource ToggleSegmentActive}" IsEnabled="False" ToolTip.Tip="周视图" />
+                                <Button Content="月" Theme="{StaticResource ToggleSegment}" ToolTip.Tip="切换至月视图"
+                                        AutomationProperties.Name="切换至月视图" Click="OnMonth" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- days (W1: SlimScrollViewer + symmetric padding; the scrollbar keeps its own column) -->
+                <ScrollViewer Name="WeekScrollViewer" Grid.Row="1" Theme="{StaticResource SlimScrollViewer}"
+                              VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Week.Days}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <controls:WeekDaysPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="core:WeekDay">
+                                <!-- W2/W4: day card with 12,8 padding and a 1px border; background and border
+                                     come from class styles, so the weekend / today classes can replace them. -->
+                                <Border Classes="daycard" Classes.weekend="{Binding IsWeekend}" Classes.today="{Binding IsToday}"
+                                        CornerRadius="6" Padding="12,8" Margin="0,4" BorderThickness="1">
+                                    <Border.Styles>
+                                        <Style Selector="Border.daycard">
+                                            <Setter Property="Background" Value="{DynamicResource DayCardBrush}" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                        </Style>
+                                        <Style Selector="Border.daycard.weekend">
+                                            <Setter Property="Background" Value="{DynamicResource WeekendOverlayBrush}" />
+                                        </Style>
+                                        <Style Selector="Border.daycard.today">
+                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TodayBorderBrush}" />
+                                        </Style>
+                                    </Border.Styles>
+                                    <!-- Double-click on the free area of a card adds an event for that day. Event rows are
+                                         buttons, which consume the press, so they never bubble into this handler. -->
+                                    <StackPanel PointerPressed="OnDayDoubleAdd">
+                                        <Grid Margin="0,0,0,1" ColumnDefinitions="*,Auto">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Classes="dayheader" Classes.today="{Binding IsToday}"
+                                                           Text="{Binding Header}" FontSize="{DynamicResource FontBody}">
+                                                    <TextBlock.Styles>
+                                                        <!-- SemiBold from the style, so the today class can raise it to Bold. -->
+                                                        <Style Selector="TextBlock.dayheader">
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </Style>
+                                                        <Style Selector="TextBlock.dayheader.today">
+                                                            <Setter Property="FontWeight" Value="Bold" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                                                        </Style>
+                                                    </TextBlock.Styles>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="＋" AutomationProperties.Name="为该日新建事项"
+                                                    Theme="{StaticResource AddButton}"
+                                                    Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).AddNewCommand}"
+                                                    CommandParameter="{Binding Date}" ToolTip.Tip="为该日新增" />
+                                        </Grid>
+
+                                        <!-- all-day rows: AccentSoftBrush pill, [colour dot | summary] -->
+                                        <ItemsControl ItemsSource="{Binding AllDay}" Margin="0,0,0,2">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="core:OccurrenceItem">
+                                                    <DockPanel>
+                                                        <ContentControl DockPanel.Dock="Right" Content="{Binding}"
+                                                                        ContentTemplate="{StaticResource WeekEventSyncBadge}" />
+                                                        <Button Theme="{StaticResource RowButton}" Margin="0,1"
+                                                                Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).EditCommand}"
+                                                                CommandParameter="{Binding EventId}" ToolTip.Tip="{Binding TooltipText}"
+                                                                Tag="{Binding $parent[Window].((vm:WeekViewModel)DataContext).DeleteCommand}"
+                                                                ContextRequested="OnEventRowContextRequested"
+                                                                ContextMenu="{StaticResource WeekEventMenu}"
+                                                                AutomationProperties.Name="{Binding Summary}">
+                                                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="6,2" Margin="0,1">
+                                                                <Grid ColumnDefinitions="Auto,*">
+                                                                    <Border Grid.Column="0" Theme="{StaticResource CalendarDot}" VerticalAlignment="Center" Margin="0,0,5,0">
+                                                                        <Border Background="{Binding Color, Converter={StaticResource ColorOrAccent}}" />
+                                                                    </Border>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="{DynamicResource FontBody}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                                </Grid>
+                                                            </Border>
+                                                        </Button>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- timed rows (W5/W6): [time | colour dot | summary] -->
+                                        <ItemsControl ItemsSource="{Binding Timed}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="core:OccurrenceItem">
+                                                    <DockPanel>
+                                                        <ContentControl DockPanel.Dock="Right" Content="{Binding}"
+                                                                        ContentTemplate="{StaticResource WeekEventSyncBadge}" />
+                                                        <Button Theme="{StaticResource RowButton}" Margin="0,1"
+                                                                Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).EditCommand}"
+                                                                CommandParameter="{Binding EventId}" ToolTip.Tip="{Binding TooltipText}"
+                                                                Tag="{Binding $parent[Window].((vm:WeekViewModel)DataContext).DeleteCommand}"
+                                                                ContextRequested="OnEventRowContextRequested"
+                                                                ContextMenu="{StaticResource WeekEventMenu}"
+                                                                AutomationProperties.Name="{Binding Summary}">
+                                                            <Grid Margin="0,1" ColumnDefinitions="Auto,Auto,*">
+                                                                <TextBlock Grid.Column="0" Text="{Binding TimeLabel}" Margin="0,0,5,0"
+                                                                           FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource AccentTextBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                                <Border Grid.Column="1" Theme="{StaticResource CalendarDot}" VerticalAlignment="Center" Margin="0,0,5,0">
+                                                                    <Border Background="{Binding Color, Converter={StaticResource ColorOrAccent}}" />
+                                                                </Border>
+                                                                <TextBlock Grid.Column="2" Classes.ongoing="{Binding IsOngoing}"
+                                                                           Text="{Binding Summary}" FontSize="{DynamicResource FontBody}"
+                                                                           VerticalAlignment="Center"
+                                                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap">
+                                                                    <TextBlock.Styles>
+                                                                        <Style Selector="TextBlock.ongoing">
+                                                                            <Setter Property="FontWeight" Value="Bold" />
+                                                                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                        </Style>
+                                                                    </TextBlock.Styles>
+                                                                </TextBlock>
+                                                            </Grid>
+                                                        </Button>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <TextBlock Text="暂无事项" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}"
+                                                   Margin="2,2,0,0" IsVisible="{Binding IsEmpty}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- status + resize grip (今天 lives in the header) -->
+                <Grid Grid.Row="2" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+                    <ContentControl Content="{Binding Sync}" ContentTemplate="{StaticResource SyncStatusButton}" />
+                    <!-- Bottom-right grip for the borderless resizable window. -->
+                    <Border Grid.Column="1" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
+                            Cursor="BottomRightCorner" VerticalAlignment="Bottom" Background="Transparent"
+                            PointerPressed="OnResizeGrip" ToolTip.Tip="拖动调整大小">
+                        <Path Data="M 2,12 L 12,2 M 7,12 L 12,7" Stroke="{DynamicResource MutedForegroundBrush}" StrokeThickness="1" />
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
