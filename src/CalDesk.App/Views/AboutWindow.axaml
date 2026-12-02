@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="CalDesk.App.Views.AboutWindow"
+        Title="关于 CalDesk" Width="440" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="/Assets/app.ico"
+        Background="{DynamicResource SurfaceBrush}"
+        FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
+    <!-- No border of its own: the native title bar and frame are the only chrome. The content is
+         short, so the viewer only matters when a short screen limits the window's height
+         (DialogBounds); it has no side padding, so nothing shifts while nothing scrolls. -->
+    <ScrollViewer Theme="{StaticResource SlimScrollViewer}" Padding="0"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <Grid Margin="22,18,22,18" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+
+            <!-- icon + name + version -->
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
+                <Image Source="/Assets/icon.png" Width="48" Height="48" VerticalAlignment="Center" />
+                <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
+                    <TextBlock Text="CalDesk" FontSize="{DynamicResource FontTitle}" FontWeight="SemiBold" />
+                    <TextBlock Name="VersionText" Text="版本 …" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </StackPanel>
+
+            <TextBlock Grid.Row="1" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{DynamicResource MutedForegroundBrush}"
+                       Text="轻量 CalDAV 桌面日历客户端：无边框周/月视图、本地优先（SQLite）、多日历同步、托盘常驻与提醒。" />
+
+            <TextBlock Grid.Row="2" Text="使用的组件" FontWeight="SemiBold" Margin="0,0,0,4" />
+            <TextBlock Grid.Row="3" Margin="0,0,0,12" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource MutedForegroundBrush}"
+                       Text="• Avalonia — MIT&#x0a;• CommunityToolkit.Mvvm — MIT&#x0a;• H.NotifyIcon — MIT&#x0a;• ical.net — MIT&#x0a;• Microsoft.Data.Sqlite — MIT&#x0a;• SQLitePCL.raw — Apache-2.0" />
+
+            <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
+                <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" FontSize="{DynamicResource FontBody}"
+                           Text="MIT License · Copyright © 2026 mfreceiver" />
+                <!-- IsCancel/IsDefault only bind Escape/Enter (Avalonia 12); the click needs its own handler. -->
+                <Button Grid.Column="1" Theme="{StaticResource CardButton}" Content="关闭" Padding="20,6" IsCancel="True" IsDefault="True" Click="OnClose" />
+            </Grid>
+        </Grid>
+    </ScrollViewer>
+</Window>

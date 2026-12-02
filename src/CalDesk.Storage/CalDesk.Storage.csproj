@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CalDesk.Core\CalDesk.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+    <!-- Explicit pin: Microsoft.Data.Sqlite 10.0.10 pulls SQLitePCLRaw.bundle_e_sqlite3 2.1.11, whose
+         native SQLite has a known high-severity vulnerability (NU1903 / GHSA-2m69-gcr7-jv3q). 2.1.14 is
+         the patched build of the same 2.1.x line. Keep in sync when upgrading Microsoft.Data.Sqlite. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

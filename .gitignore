@@ -1,0 +1,41 @@
+## .NET build output
+**/bin/
+**/obj/
+## In-repo scratch for builds, size measurements and agent downloads (never /tmp)
+.build/
+
+## Visual Studio / user
+*.user
+*.suo
+.vs/
+.idea/
+
+## NuGet
+*.nuget.cache
+*.lock.json
+
+## Local data / secrets
+*.db
+*.db-shm
+*.db-wal
+appsettings.*.local.json
+.env
+secrets.json
+
+## Release output (scripts/publish.ps1 writes the single-file EXE here)
+release/
+
+## Test output (dotnet test / trx drops)
+TestResults/
+
+## Local / private notes (never commit personal deployment specifics)
+docs/LOCAL.md
+
+# BEGIN oh-my-opencode-slim worktrees
+.slim/worktrees/
+.slim/worktrees.json
+# END oh-my-opencode-slim worktrees
+
+## Agent tooling runtime (ocmar workflow reports / omni-orch reports)
+.ocmar/
+.omni-orch/

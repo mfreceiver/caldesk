@@ -1,0 +1,160 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="CalDesk.App.Views.QuickAddWindow"
+        xmlns:vm="using:CalDesk.App.ViewModels"
+        xmlns:core="using:CalDesk.Core.Models"
+        xmlns:controls="using:CalDesk.App.Controls"
+        x:DataType="vm:QuickAddViewModel"
+        Title="{Binding WindowTitle}" Width="380" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" CanResize="False" ShowInTaskbar="False"
+        Background="{DynamicResource SurfaceBrush}"
+        FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
+
+    <!-- An invalid time or range paints the field's border in the danger colour. -->
+    <Window.Styles>
+        <Style Selector="TextBox.invalid">
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="TextBox.rangeinvalid">
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="CalendarDatePicker.invalid">
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+    </Window.Styles>
+
+    <!-- Card surface: like the calendar windows, no border and no rounding of its own; the native
+         thin frame and the DWM rounding are the only ones. Title row and button bar stay fixed,
+         the body scrolls when a short screen limits the window's height (DialogBounds). -->
+    <Border Background="{DynamicResource SurfaceBrush}" Padding="16">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+
+            <!-- Title / drag row: the drag area is the row's own (transparent) background, so a
+                 press on its empty space reaches OnDrag; the × button consumes its own press. -->
+            <Grid Grid.Row="0" Margin="0,0,0,12" ColumnDefinitions="*,Auto" Background="Transparent" PointerPressed="OnDrag">
+                <TextBlock Text="{Binding WindowTitle}" FontSize="{DynamicResource FontHeader}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="×" Theme="{StaticResource CardGhostButton}"
+                        Foreground="{DynamicResource MutedForegroundBrush}" FontSize="{DynamicResource FontHeader}" Padding="8,2"
+                        VerticalAlignment="Center" ToolTip.Tip="关闭" AutomationProperties.Name="关闭" IsTabStop="False"
+                        IsCancel="True" Click="OnClose" />
+            </Grid>
+
+            <!-- The fields. No side padding, so they line up with the title and the button bar; the
+                 slim scrollbar takes its own column only while the body scrolls. -->
+            <ScrollViewer Grid.Row="1" Name="BodyScrollViewer" Theme="{StaticResource SlimScrollViewer}" Padding="0"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+
+                    <!-- 标题 -->
+                    <Grid Grid.Row="0" Margin="0,0,0,8" ColumnDefinitions="64,*">
+                        <TextBlock Text="标题" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <TextBox Name="TitleBox" Grid.Column="1" AutomationProperties.Name="标题" Theme="{StaticResource CardTextBox}"
+                                 Text="{Binding Title}" />
+                    </Grid>
+
+                    <!-- 开始：日期始终可见；时间仅非全天 -->
+                    <Grid Grid.Row="1" Margin="0,0,0,8" ColumnDefinitions="64,*,Auto">
+                        <TextBlock Text="{Binding StartLabel}" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <CalendarDatePicker Name="StartPicker" Grid.Column="1" Theme="{StaticResource CardDatePicker}"
+                                            AutomationProperties.Name="开始日期" SelectedDate="{Binding StartDate, Mode=TwoWay}"
+                                            Classes.invalid="{Binding RangeInvalid}" Margin="0,0,8,0" />
+                        <controls:TimeBox Name="StartTimeBox" Grid.Column="2" AutomationProperties.Name="开始时间"
+                                          Value="{Binding StartTime, Mode=TwoWay}" Width="64"
+                                          ToolTip.Tip="输入数字即可，如 1430；↑↓ 微调" IsVisible="{Binding HasTime}"
+                                          Theme="{StaticResource CardTimeBox}" Classes.invalid="{Binding StartTimeInvalid}" />
+                    </Grid>
+
+                    <!-- 结束：日期始终可见（全天可编辑 EndDate）；时间仅非全天 -->
+                    <Grid Grid.Row="2" Margin="0,0,0,8" ColumnDefinitions="64,*,Auto">
+                        <TextBlock Text="{Binding EndLabel}" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <CalendarDatePicker Name="EndPicker" Grid.Column="1" Theme="{StaticResource CardDatePicker}"
+                                            AutomationProperties.Name="结束日期" SelectedDate="{Binding EndDate, Mode=TwoWay}"
+                                            Classes.invalid="{Binding RangeInvalid}" Margin="0,0,8,0" />
+                        <controls:TimeBox Name="EndTimeBox" Grid.Column="2" AutomationProperties.Name="结束时间"
+                                          Value="{Binding EndTime, Mode=TwoWay}" Width="64"
+                                          ToolTip.Tip="输入数字即可，如 1630；↑↓ 微调" IsVisible="{Binding HasTime}"
+                                          Theme="{StaticResource CardTimeBox}" Classes.invalid="{Binding EndTimeInvalid}" Classes.rangeinvalid="{Binding RangeInvalid}" />
+                    </Grid>
+
+                    <!-- 地点（始终可见，在日历之上） -->
+                    <Grid Grid.Row="3" Margin="0,0,0,8" ColumnDefinitions="64,*">
+                        <TextBlock Text="地点" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <TextBox Grid.Column="1" Theme="{StaticResource CardTextBox}" AutomationProperties.Name="地点" Text="{Binding Location}" />
+                    </Grid>
+
+                    <!-- 日历 -->
+                    <Grid Grid.Row="4" Margin="0,0,0,8" ColumnDefinitions="64,*">
+                        <TextBlock Text="日历" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <StackPanel Grid.Column="1">
+                            <ComboBox ItemsSource="{Binding AvailableCalendars}" AutomationProperties.Name="日历"
+                                      Theme="{StaticResource CardComboBox}" SelectedItem="{Binding SelectedCalendar}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="core:CalendarInfo">
+                                        <TextBlock Text="{Binding DisplayName}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="{Binding CalendarHint}" TextWrapping="Wrap" Margin="0,3,0,0"
+                                       Foreground="{DynamicResource MutedForegroundBrush}"
+                                       IsVisible="{Binding CalendarHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 提醒 -->
+                    <Grid Grid.Row="5" Margin="0,0,0,8" ColumnDefinitions="64,*">
+                        <TextBlock Text="提醒" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <StackPanel Grid.Column="1">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBox Theme="{StaticResource CardTextBox}" AutomationProperties.Name="提前提醒分钟数" Text="{Binding ReminderText}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
+                                    <Button Content="无提醒" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" />
+                                    <Button Content="开始时" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="0" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="提前分钟数，负数为开始后，留空为无提醒" TextWrapping="Wrap"
+                                       FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 重复（更多选项内）。CQ-001: the label template gives Custom its "keep as-is" display text. -->
+                    <Grid Grid.Row="6" Margin="0,0,0,8" ColumnDefinitions="64,*" IsVisible="{Binding HasAdvanced}">
+                        <TextBlock Text="重复" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <ComboBox Grid.Column="1" Theme="{StaticResource CardComboBox}" ItemsSource="{Binding RepeatOptions}"
+                                  AutomationProperties.Name="重复" SelectedItem="{Binding Repeat}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RecurrencePick">
+                                    <TextBlock Text="{Binding Converter={StaticResource RepeatOptionLabel}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid>
+
+                    <Button Grid.Row="7" Content="{Binding AdvancedLabel}" Theme="{StaticResource CardGhostButton}"
+                            Command="{Binding MoreCommand}" Foreground="{DynamicResource AccentTextBrush}"
+                            HorizontalAlignment="Left" Margin="64,0,0,8" />
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 校验错误（非空时显示）。滚动区之外、按钮之上：窗口再矮也看得见。 -->
+            <TextBlock Grid.Row="2" Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
+                       FontSize="{DynamicResource FontSmall}" TextWrapping="Wrap" Margin="0,8,0,8" IsVisible="{Binding HasError}" />
+
+            <!-- 底部：全天（左下）+ 删除 | 保存 / 取消 -->
+            <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox Content="全天" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding IsAllDay}" Margin="0,0,12,0" />
+                    <Button Content="删除" Theme="{StaticResource CardGhostButton}" Command="{Binding DeleteCommand}"
+                            Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding IsEditing}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Content="保存" Theme="{StaticResource CardPrimaryButton}" Command="{Binding SaveCommand}"
+                            Margin="0,0,8,0" IsDefault="True" />
+                    <Button Content="取消" Theme="{StaticResource CardButton}" Command="{Binding CancelCommand}" IsCancel="True" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
