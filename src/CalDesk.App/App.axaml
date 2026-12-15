@@ -1,0 +1,25 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CalDesk.App.App"
+             RequestedThemeVariant="Light">
+    <!-- Palette (theme-aware: Light / Dark dictionaries, Default resolves to the platform variant)
+         and the font-size slot. S and Light are the first defaults; App.ApplyFontSize replaces the
+         FontSizes entry in place and App.ApplyTheme switches RequestedThemeVariant (design §5). -->
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://CalDesk/Themes/FontSizes.S.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceInclude x:Key="Light" Source="avares://CalDesk/Themes/Palette.Light.axaml" />
+                <ResourceInclude x:Key="Dark" Source="avares://CalDesk/Themes/Palette.Dark.axaml" />
+            </ResourceDictionary.ThemeDictionaries>
+            <FontFamily x:Key="AppFont">Microsoft YaHei UI</FontFamily>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+        <StyleInclude Source="avares://CalDesk/Themes/AppControls.axaml" />
+    </Application.Styles>
+</Application>

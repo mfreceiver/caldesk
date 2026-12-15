@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>CalDesk</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>zh-CN;en</SatelliteResourceLanguages>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- LibraryImport source-gen + credential P/Invoke struct marshalling -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- {Binding} paths are resolved against x:DataType at build time (AXAML compiler default). -->
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The headless tests exercise the windowing seam, which stays internal. -->
+    <InternalsVisibleTo Include="CalDesk.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Core/CalDav/Storage stay platform-neutral; only this shell is Windows-specific. -->
+    <ProjectReference Include="..\CalDesk.Core\CalDesk.Core.csproj" />
+    <ProjectReference Include="..\CalDesk.CalDav\CalDesk.CalDav.csproj" />
+    <ProjectReference Include="..\CalDesk.Storage\CalDesk.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- Tray: native core without any UI-framework dependency (wired up in a later phase). -->
+    <PackageReference Include="H.NotifyIcon" Version="2.4.1" />
+    <!-- DayChangeWatcher: resume, time-change and session events. -->
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- App icon / logo (generated from misc/icon.svg): EXE icon + tray/logo resources. -->
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <!-- Publish defaults, only when an RID is given (dotnet publish -r win-x64): framework-dependent
+       single file that bundles the native libraries. Plain build/test never set RuntimeIdentifier. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- The single file must be the only publish output: drop the symbols of the referenced
+       projects and of the bundled native libraries. The native libraries themselves stay. -->
+  <Target Name="TrimPublishOutput" AfterTargets="Publish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <PublishSymbols Include="$(PublishDir)**/*.pdb" />
+    </ItemGroup>
+    <Delete Files="@(PublishSymbols)" />
+  </Target>
+
+</Project>

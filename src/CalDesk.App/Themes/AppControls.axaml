@@ -1,0 +1,664 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="using:CalDesk.App.Converters"
+        xmlns:sync="using:CalDesk.App.Services">
+
+    <!-- CalDesk control themes on top of Fluent (design §3, §5). Fluent supplies the base templates;
+         this file keeps CalDesk's own colours and layout:
+           - the two theme dictionaries alias the Fluent resource keys that the stock popups read
+             (text inputs, menus, combo box, radio, calendar) to the CalDesk palette, so every
+             pointerover / pressed / disabled state of those templates follows the palette;
+           - the CalDesk button family keeps the WPF rounded look with its own ControlThemes;
+           - the slim overlay scrollbar is keyed, so the Fluent popups keep their own chrome (R3).
+         Variable brushes and font sizes are DynamicResource; templates and converters StaticResource. -->
+
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <!-- Text inputs (TextBox and the CalendarDatePicker box share the TextControl* keys) -->
+                    <StaticResource x:Key="TextControlBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="TextControlBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBrush" />
+                    <!-- Menu (ContextMenu and its items) -->
+                    <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevron" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronPointerOver" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronSubMenuOpened" ResourceKey="MutedForegroundBrush" />
+                    <!-- ComboBox -->
+                    <StaticResource x:Key="ComboBoxBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ControlHoverBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundBorderBrushUnfocused" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundFocusedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxPlaceHolderForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxPlaceHolderForegroundFocusedPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocusedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <!-- ComboBox items -->
+                    <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelected" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelectedPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelectedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <!-- RadioButton -->
+                    <StaticResource x:Key="RadioButtonBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundPointerOver" ResourceKey="ControlHoverBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStroke" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokePointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokePressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokeDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokeDisabled" ResourceKey="BorderBrush" />
+                    <!-- CalendarDatePicker and its calendar popup -->
+                    <StaticResource x:Key="CalendarDatePickerBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundPointerOver" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarDatePickerForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerTextForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerCalendarGlyphForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarViewForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarViewCalendarItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewCalendarItemRevealBorderBrush" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarViewHoverBorderBrush" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarViewPressedBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedBorderBrush" ResourceKey="TodayBorderBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedHoverBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedPressedBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewOutOfScopeForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewTodayForeground" ResourceKey="AccentTextBrush" />
+                    <StaticResource x:Key="CalendarViewBlackoutForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewWeekDayForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <!-- Text inputs (TextBox and the CalendarDatePicker box share the TextControl* keys) -->
+                    <StaticResource x:Key="TextControlBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="TextControlForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="TextControlForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="TextControlBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="SelectionBrush" />
+                    <!-- Menu (ContextMenu and its items) -->
+                    <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevron" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronPointerOver" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="MenuFlyoutSubItemChevronSubMenuOpened" ResourceKey="MutedForegroundBrush" />
+                    <!-- ComboBox -->
+                    <StaticResource x:Key="ComboBoxBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="ControlHoverBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="ComboBoxBackgroundBorderBrushUnfocused" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundFocusedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxPlaceHolderForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxPlaceHolderForegroundFocusedPressed" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocusedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <!-- ComboBox items -->
+                    <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="AccentSoftBrush" />
+                    <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="ComboBoxItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelected" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelectedPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundSelectedPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="ComboBoxItemForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <!-- RadioButton -->
+                    <StaticResource x:Key="RadioButtonBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundPointerOver" ResourceKey="ControlHoverBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="RadioButtonBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphFillDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStroke" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokePointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokePressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonCheckGlyphStrokeDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="AccentHoverBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="AccentPressedBrush" />
+                    <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokeDisabled" ResourceKey="BorderBrush" />
+                    <!-- CalendarDatePicker and its calendar popup -->
+                    <StaticResource x:Key="CalendarDatePickerBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundPointerOver" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundPressed" ResourceKey="ControlPressedBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBackgroundDisabled" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushPressed" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarDatePickerBorderBrushDisabled" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarDatePickerForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerTextForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerCalendarGlyphForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarDatePickerCalendarGlyphForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewBackground" ResourceKey="ControlBgBrush" />
+                    <StaticResource x:Key="CalendarViewForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewBorderBrush" ResourceKey="BorderBrush" />
+                    <StaticResource x:Key="CalendarViewCalendarItemForeground" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewCalendarItemRevealBorderBrush" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarViewHoverBorderBrush" ResourceKey="BorderHoverBrush" />
+                    <StaticResource x:Key="CalendarViewPressedBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedBorderBrush" ResourceKey="TodayBorderBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedHoverBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewSelectedPressedBorderBrush" ResourceKey="AccentBrush" />
+                    <StaticResource x:Key="CalendarViewOutOfScopeForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewTodayForeground" ResourceKey="AccentTextBrush" />
+                    <StaticResource x:Key="CalendarViewBlackoutForeground" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewWeekDayForegroundDisabled" ResourceKey="MutedForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonForegroundPointerOver" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonForegroundPressed" ResourceKey="ForegroundBrush" />
+                    <StaticResource x:Key="CalendarViewNavigationButtonBorderBrushPointerOver" ResourceKey="BorderHoverBrush" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <!-- Converters (static, shared by every window). -->
+            <conv:ColorOrAccentConverter x:Key="ColorOrAccent" />
+            <conv:DateEqualsConverter x:Key="DateEqualsConverter" />
+            <conv:EnumToBoolConverter x:Key="EnumToBool" />
+            <conv:EqualsConverter x:Key="EqualsConverter" />
+            <conv:MinimumWidthConverter x:Key="MinimumWidth" />
+            <conv:RepeatOptionLabelConverter x:Key="RepeatOptionLabel" />
+
+            <!-- Sync status entry of the status bar. Typed on the runner, which owns all it shows, so
+                 the week and month windows share it; each window adds its own 刷新 button. The
+                 foreground follows SyncRunner.Severity: muted when idle (a style, not a local value,
+                 so the severity styles below still win), then accent / warning / danger. -->
+            <DataTemplate x:Key="SyncStatusButton" x:DataType="sync:SyncRunner">
+                <Button Theme="{StaticResource GhostButton}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        AutomationProperties.Name="查看同步详情与冲突"
+                        Command="{Binding ResolveConflictsCommand}"
+                        ToolTip.Tip="{Binding StatusDetail}"
+                        Classes.syncing="{Binding Severity, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static sync:SyncSeverity.Syncing}}"
+                        Classes.warning="{Binding Severity, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static sync:SyncSeverity.Warning}}"
+                        Classes.error="{Binding Severity, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static sync:SyncSeverity.Error}}">
+                    <Button.Styles>
+                        <Style Selector="Button">
+                            <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+                        </Style>
+                        <Style Selector="Button.syncing">
+                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                        </Style>
+                        <Style Selector="Button.warning">
+                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                        </Style>
+                        <Style Selector="Button.error">
+                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                        </Style>
+                    </Button.Styles>
+                    <TextBlock Text="{Binding StatusText}" FontSize="{DynamicResource FontSmall}" TextWrapping="Wrap" />
+                </Button>
+            </DataTemplate>
+            <!-- ── shared button template     (absorbed from the WPF Week/Month windows) ───────────────────
+             CalendarButtonTemplate + KeyboardFocusRing: a rounded border around the content, and a
+             2px accent ring that only keyboard focus (:focus-visible) shows. -->
+        <ControlTheme x:Key="CalendarButton" TargetType="Button">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel>
+                        <Border Name="PART_FocusRing" IsVisible="False" IsHitTestVisible="False"
+                                CornerRadius="4" BorderThickness="2" BorderBrush="{DynamicResource AccentBrush}"
+                                Margin="-2" />
+                        <Border Name="PART_Border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Name="PART_ContentPresenter"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:focus-visible /template/ Border#PART_FocusRing">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+        </ControlTheme>
+
+        <!-- ── calendar chrome buttons ──────────────────────────────────────────────────────────────
+             GhostButton: transparent, borderless, hand cursor; hover / pressed draw the overlays.
+             In Avalonia a ControlTheme also hands its state styles down through BasedOn, so every
+             theme below reacts to hover and pressed unless it re-skins those states. -->
+        <ControlTheme x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource CalendarButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="{DynamicResource PressedOverlayBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="AddButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="{DynamicResource FontHeader}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </ControlTheme>
+
+        <ControlTheme x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+        </ControlTheme>
+
+        <!-- Segmented 周/月 toggle. -->
+        <ControlTheme x:Key="ToggleSegment" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="MinWidth" Value="32" />
+        </ControlTheme>
+
+        <!-- Active segment: solid, and it keeps its background on hover / pressed. -->
+        <ControlTheme x:Key="ToggleSegmentActive" TargetType="Button" BasedOn="{StaticResource ToggleSegment}">
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <!-- ── card surface controls (QuickAdd etc.) ──────────────────────────────────────────────── -->
+
+        <!-- Button (neutral): rounded, subtle border, body font size. Base of the primary variant. -->
+        <ControlTheme x:Key="CardButton" TargetType="Button" BasedOn="{StaticResource CalendarButton}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.55" />
+            </Style>
+        </ControlTheme>
+
+        <!-- Primary action button (e.g. 保存): accent fill, on-accent text. -->
+        <ControlTheme x:Key="CardPrimaryButton" TargetType="Button" BasedOn="{StaticResource CardButton}">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <!-- Re-skin the hover / pressed states inherited from CardButton so the accent reads correctly. -->
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentPressedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <!-- Ghost / link-style button (× close, [更多选项], 删除): transparent, borderless. The caller
+             sets Foreground for tone (DangerBrush for 删除, AccentBrush for 更多选项). -->
+        <ControlTheme x:Key="CardGhostButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.55" />
+            </Style>
+        </ControlTheme>
+
+        <!-- TextBox: rounded, 1px subtle border that turns accent on focus, body font size. Colours of
+             the pointerover / focus / disabled states come from the TextControl* aliases above. -->
+        <ControlTheme x:Key="CardTextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CaretBrush" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}" />
+            <!-- The Fluent focus state thickens the border to 2px; the card keeps 1px and dims when disabled. -->
+            <Style Selector="^:focus /template/ Border#PART_BorderElement">
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+            <Style Selector="^:disabled /template/ Border#PART_BorderElement">
+                <Setter Property="Opacity" Value="0.6" />
+            </Style>
+        </ControlTheme>
+
+        <!-- Time input (design 2026-12-01 P1): the CardTextBox look plus a fixed width, no undo menu
+             and a muted mask while no digit has been entered. The box writes its own five-character
+             text, so the context menu and undo stack are switched off. -->
+        <ControlTheme x:Key="CardTimeBox" TargetType="TextBox" BasedOn="{StaticResource CardTextBox}">
+            <Setter Property="MinWidth" Value="64" />
+            <Setter Property="IsUndoEnabled" Value="False" />
+            <Setter Property="ContextFlyout" Value="{x:Null}" />
+            <Style Selector="^:empty">
+                <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <!-- Password input: Avalonia has no PasswordBox, a TextBox with a password character is equivalent. -->
+        <ControlTheme x:Key="CardPasswordBox" TargetType="TextBox" BasedOn="{StaticResource CardTextBox}">
+            <Setter Property="PasswordChar" Value="●" />
+        </ControlTheme>
+
+        <!-- ComboBox: Fluent drop-down (aliased to the palette above), card font, border and padding. -->
+        <ControlTheme x:Key="CardComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="ItemContainerTheme" Value="{StaticResource CardComboBoxItem}" />
+        </ControlTheme>
+
+        <ControlTheme x:Key="CardComboBoxItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </ControlTheme>
+
+        <!-- Date picker: same approach as the combo box, the popup calendar is aliased to the palette. -->
+        <ControlTheme x:Key="CardDatePicker" TargetType="CalendarDatePicker" BasedOn="{StaticResource {x:Type CalendarDatePicker}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </ControlTheme>
+
+        <!-- Radio button and check box: font and text colour aligned with the rest of the card. -->
+        <ControlTheme x:Key="CardRadioButton" TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </ControlTheme>
+
+        <ControlTheme x:Key="CardCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </ControlTheme>
+
+        <!-- Card group: Avalonia has no GroupBox; a HeaderedContentControl with the card border replaces it. -->
+        <ControlTheme x:Key="CardGroupBox" TargetType="HeaderedContentControl" BasedOn="{StaticResource {x:Type HeaderedContentControl}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </ControlTheme>
+
+        <!-- ── slim scrollbar (R3: keyed, only the calendar ScrollViewers use it) ───────────────────
+             A 6px thumb on a transparent track, 1px margin; hover and dragging use the hover brush. -->
+        <ControlTheme x:Key="SlimScrollBarThumb" TargetType="Thumb">
+            <Setter Property="Background" Value="{DynamicResource ScrollBarThumbBrush}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Thumb" Background="{TemplateBinding Background}" CornerRadius="3" />
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Thumb">
+                <Setter Property="Background" Value="{DynamicResource ScrollBarThumbHoverBrush}" />
+            </Style>
+            <Style Selector="^:pressed /template/ Border#PART_Thumb">
+                <Setter Property="Background" Value="{DynamicResource ScrollBarThumbHoverBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="SlimScrollBar" TargetType="ScrollBar">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Background" Value="{DynamicResource ScrollBarTrackBrush}" />
+            <!-- Track needs Minimum / Maximum / Value / ViewportSize / Orientation, or the thumb will not move. -->
+            <Style Selector="^:vertical">
+                <Setter Property="Width" Value="8" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Grid Background="{TemplateBinding Background}">
+                            <Track Name="PART_Track" Orientation="Vertical"
+                                   Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                                   Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}"
+                                   IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb Theme="{StaticResource SlimScrollBarThumb}" Margin="1,0" MinHeight="12" />
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter>
+            </Style>
+            <Style Selector="^:horizontal">
+                <Setter Property="Height" Value="8" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Grid Background="{TemplateBinding Background}">
+                            <Track Name="PART_Track" Orientation="Horizontal"
+                                   Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                                   Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}">
+                                <Track.Thumb>
+                                    <Thumb Theme="{StaticResource SlimScrollBarThumb}" Margin="0,1" MinWidth="12" />
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter>
+            </Style>
+        </ControlTheme>
+
+        <!-- Scroll viewer for the calendar lists: the slim scrollbar in its own 8px column (always shown
+             while the content scrolls, like the WPF overlay bar) and symmetric 4px content padding. -->
+        <ControlTheme x:Key="SlimScrollViewer" TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+            <Setter Property="AllowAutoHide" Value="False" />
+            <Setter Property="Padding" Value="4,0,4,0" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+                        <ScrollContentPresenter Name="PART_ContentPresenter"
+                                                Grid.Row="0" Grid.Column="0"
+                                                Background="{TemplateBinding Background}"
+                                                Padding="{TemplateBinding Padding}" />
+                        <ScrollBar Name="PART_HorizontalScrollBar" Orientation="Horizontal" Grid.Row="1"
+                                   Theme="{StaticResource SlimScrollBar}" />
+                        <ScrollBar Name="PART_VerticalScrollBar" Orientation="Vertical" Grid.Column="1"
+                                   Theme="{StaticResource SlimScrollBar}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+
+        <!-- ── colour dot of an event (R2 / §3.11) ───────────────────────────────────────────────────
+             Two layers instead of the WPF BrushResourceProxy + MultiBinding: the base follows
+             AccentBrush through DynamicResource, the child Border overlays the calendar colour and is
+             transparent when the calendar has none or an unparsable one (ColorOrAccentConverter). -->
+        <ControlTheme x:Key="CalendarDot" TargetType="Border">
+            <Setter Property="Width" Value="5" />
+            <Setter Property="Height" Value="5" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Opacity" Value="0.9" />
+        </ControlTheme>
+
+        <!-- ── tooltip ───────────────────────────────────────────────────────────────────────────────
+             CalendarToolTip, replacing the default theme (the ToolTip controls are created by the
+             framework for every ToolTip.Tip). Wrapping text, max 560 wide, opaque fade removed. -->
+        <ControlTheme x:Key="{x:Type ToolTip}" TargetType="ToolTip" BasedOn="{StaticResource {x:Type ToolTip}}">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MaxWidth" Value="560" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+            <Setter Property="Opacity" Value="1" />
+        </ControlTheme>
+
+        <!-- Context menu: Fluent layout, the app font; the item colours come from the MenuFlyout* aliases. -->
+        <ControlTheme x:Key="{x:Type ContextMenu}" TargetType="ContextMenu" BasedOn="{StaticResource {x:Type ContextMenu}}">
+            <Setter Property="FontFamily" Value="{DynamicResource AppFont}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+        </ControlTheme>
+        </ResourceDictionary>
+    </Styles.Resources>
+</Styles>

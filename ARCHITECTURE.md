@@ -1,0 +1,48 @@
+# ARCHITECTURE.md — CalDesk 架构地图（不变量）
+
+> 本文档只记录**模块职责、依赖方向、核心数据流与边界不变量**。每次修改模块边界、接口或数据流时必须同步更新。
+
+## 1. 模块划分（一句话职责）
+
+| 模块 | 路径 | 职责边界 |
+|---|---|---|
+| **CalDesk.Core** | `src/CalDesk.Core/` | 领域模型、仓储/客户端契约接口、`EventService`、`CalendarViewService`、日期/时间输入与 `RecurrencePattern`。**零外部 NuGet 依赖、零 IO/UI。** |
+| **CalDesk.Storage** | `src/CalDesk.Storage/` | SQLite WAL/FK 数据库初始化、版本迁移与 4 个仓储实现 + 事务运行器（`StorageServices`）。 |
+| **CalDesk.CalDav** | `src/CalDesk.CalDav/` | HTTP/WebDAV 客户端（`CalDavClient`/`CalDavClientFactory`）、iCalendar 映射（`IcalMapper`）、重复展开与缓存、`SyncEngine` 同步引擎。 |
+| **CalDesk.App** | `src/CalDesk.App/` | Avalonia 12 桌面外壳：启动装配、ViewModels、Views、托盘/提醒/日变服务、Win32 适配与窗口几何协调器。 |
+| **CalDesk.Tests** | `tests/CalDesk.Tests/` | `Core`/`Storage`/`CalDav` 离线单测（含真 SQLite 与本地回环 HTTP）+ env 触发的真机集成测试。 |
+| **CalDesk.App.Tests** | `tests/CalDesk.App.Tests/` | `App` 层测试（xUnit v3 + Avalonia Headless 真实渲染、本地假服务器、几何纯函数、可选 PNG 快照）。 |
+
+## 2. 依赖方向（由 `scripts/check.sh` 自动强制检查）
+
+```text
+CalDesk.App ──▶ CalDesk.Core / CalDesk.Storage / CalDesk.CalDav
+CalDesk.Storage ──▶ CalDesk.Core
+CalDesk.CalDav  ──▶ CalDesk.Core
+CalDesk.Core    ──▶ （无任何项目或外部包依赖）
+```
+
+硬性规则：
+- `Core` 不得引用 `Storage`、`CalDav`、`App` 或任何第三方包；
+- `Storage` 与 `CalDav` 之间不得互相引用；
+- `App/Views/` 只做界面呈现与交互事件转发，不得直接引用 `Storage` 或 `CalDav`。
+
+## 3. 核心数据流与不变量
+
+1. **本地优先写入**：
+   `QuickAddViewModel` → `IcalMapper.Serialize` → `EventService`（单事务内同时写 `events` 与 `sync_operations` outbox 队列并合并操作）→ 界面立即刷新 → 后台 `SyncRunner`/`SyncEngine` 异步推送。
+   - **不变量**：推送成功后写回服务器 `ETag`/`href` 时，必须核对期间未发生二次本地编辑（`UpdatedAt`/`SyncStatus` 未变），否则保留新编辑并继续排队。
+2. **增量同步与冲突处理**：
+   `SyncEngine` 优先使用 WebDAV `sync-collection`（`sync-token` 增量），不支持时回退 `calendar-query`（无法探测删除则靠本地软删除 `deleted_at`）。
+   - **不变量**：**严禁静默覆盖（LWW）**。本地与远端同时修改、或删除遇到 `412` 时标记为 `Conflict`，保留本地草稿交由用户在「同步状态与冲突」窗口明确二选一。
+   - **不变量**：`QuickAdd` 编辑非预设复杂 `RRULE` 时显示「自定义（保留）」，保存与序列化时原样保留服务端 `RRULE`。
+3. **无边框窗口与跨屏几何**：
+   周/月窗与快速新增窗均为不透明窗口；物理像素坐标（`Window.Position` / `Screen.Bounds`）与逻辑 DIP（`Width` / `Height`）在 `WindowBoundsGuard` 边界严格换算。
+   - **不变量**：桌面模式（`WindowMode.Desktop`）置底且不抢前台输入焦点；托盘在两窗隐藏后保持进程存活并驱动定时提醒。
+   - **不变量（前台所有权）**：不抢焦点的表面不得停留为前台窗口。托盘会话在托盘线程存活期间通过只读的进程外全局观察钩子（`SetWinEventHook(EVENT_SYSTEM_FOREGROUND, ..., idProcess=0, idThread=0, dwFlags=0)`）记录最近一个非托盘、非菜单属主的可见前台窗口；右键菜单在托盘线程弹出，菜单开始（递增代数）与命令在 UI 线程执行完后的前台交还经共享锁 `_gate` 串行，交还前同时校验代数与当前前台仍为菜单属主，仅无选定项或「显示／隐藏日历」「立即同步」交还前台，记录目标不可用时经 `Win32.YieldForeground(..., fromTray: true)` 按 Z 序降级移交；桌面模式日历被 Win32 重新激活（如原生消息框或对话框关闭后）时立即重应用窗口模式并让出前台；置顶日历拥有的对话框与原生消息框必须同样置顶。
+
+## 4. 常见变更的影响范围参考
+
+- **新增日程字段**：`Core/Models/CalendarEvent.cs` → `Storage/CalDeskDatabase.cs`（schema 迁移）& `EventRepository.cs` → `CalDav/Calendar/IcalMapper.cs` → `App/ViewModels/QuickAddViewModel.cs` & `QuickAddWindow.axaml`。
+- **调整周/月窗口外观或拖动**：统一修改 `App/Windowing/CalendarGadgetChrome.cs`（两窗共用）与 `WindowBoundsGuard.cs` / `WindowDrag.cs`。
+- **调整托盘菜单或前台交接**：涉及 `App/Services/TrayController.cs`（菜单与 `TrayMenuDispatch` 锁串行）、`App/Windowing/Win32.TrayForeground.cs`（`TrayForegroundHistory` 前台观察与 `RestoreTrayForeground`）与 `App/Windowing/Win32.cs`（Z 序降级 `YieldForeground` 与纯函数 `IsYieldCandidate`）；涉及桌面模式重应用或对话框／消息框置顶时还涉及 `App/Windowing/GadgetWindow.cs`、`App/Windowing/CalendarWindowCoordinator.cs` 与 `App/App.Dialogs.cs`（对应单测见 `tests/CalDesk.App.Tests/TrayMenuDispatchTests.cs`、`CalendarWindowCoordinatorTests.cs`、`DialogBoundsTests.cs`）。
