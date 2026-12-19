@@ -102,11 +102,10 @@ EOF
 > 会报 `Unable to persist credentials with the 'wincredman' credential store` 并认证失败。
 > 用 `-c credential.helper=` 清空 helper，让 git 直接用 URL 里的 token：
 ```bash
-ssh winbuild 'git -c credential.helper= clone "https://<user>:<gitea-token>@<gitea-host>/<owner>/caldesk.git" C:\Dev_Code\caldesk --quiet'
+ssh winbuild 'git -c credential.helper= clone "https://github.com/mfreceiver/caldesk.git" C:\Dev_Code\caldesk --quiet'
 ssh winbuild 'git -C C:\Dev_Code\caldesk rev-parse --short HEAD && git -C C:\Dev_Code\caldesk describe --tags --always'
 ```
-> token 必须有效（40-char Gitea PAT）。无效 token → Gitea 返回 `401 / Failed to authenticate user`，
-> 需在 Gitea 个人设置重新生成。token 当前值/状态见 `docs/LOCAL.md`。
+> 仓库已公开托管在 GitHub，克隆无需 token；推送需使用有写权限的 GitHub 凭据并配置 noreply 邮箱。
 
 ## 4. 远程构建 / 测试 / 发布
 ```bash
@@ -128,6 +127,6 @@ ssh winbuild 'cd C:\Dev_Code\caldesk && git -c credential.helper= pull'
 | `Permission denied (publickey)` 但 key 对 | authorized_keys ACL 或 home 解析；`sshd -t` + 见坑 2/4 |
 | `sshd` 起不来 | `sshd.exe -t` 看报错；多半是 Match 块里放了全局专用指令（坑 3）或配置编码损坏 |
 | `Unable to persist credentials ... wincredman` | GCM 抢认证 → `-c credential.helper=`（坑 6） |
-| `Failed to authenticate user` / 401 | Gitea token 无效 → 重新生成 |
+| `Failed to authenticate user` / 401 | GitHub token / 凭据无效 → 重新登录或更新 PAT |
 | `build` 登录被拒 | 空密码账户被策略拦截 → 给 `build` 设密码（坑 1） |
 | 连不上 22 | 不在同一网段 → 上 Tailscale/ZeroTier，或查防火墙 |

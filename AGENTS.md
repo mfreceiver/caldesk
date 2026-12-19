@@ -74,10 +74,10 @@ ssh winbuild 'cd C:\Dev_Code\caldesk && powershell -ExecutionPolicy Bypass -File
 `InformationalVersion = git describe --tags --always --dirty`。发版用 `scripts/release.sh`。
 → 细节见 [`docs/VERSIONING.md`](./docs/VERSIONING.md)，发版/推送流程见 [`docs/RELEASING.md`](./docs/RELEASING.md)。
 
-## 推送（三套，别混）
-- **私有开发** → `git push origin main`（origin = 私有 Gitea）。
+## 推送
+- **主仓开发** → `git push origin main`（`origin` = GitHub `mfreceiver/caldesk`，已于 2026-12 切为单提交无历史；提交与 tag 须使用 GitHub noreply 邮箱 `16054496+mfreceiver@users.noreply.github.com`）。
 - **里程碑 tag** → `./scripts/release.sh <type>` + `git push origin main <tag>`。
-- **公开镜像** → GitHub `mfreceiver/caldesk`，**只走干净单提交镜像**（历史含过密码，禁止推全历史）。见 `docs/RELEASING.md` §3。
+- **历史脱敏红线** → 早期私有历史曾含私人凭据，禁止将任何旧历史备份推到公开仓库。详见 `docs/RELEASING.md`。
 - **个人信息**（server/token/密码/构建机 IP）**只进 `docs/LOCAL.md`（gitignored）**，绝不写已跟踪文件。
 
 ## 文档索引（完整地址）
@@ -95,7 +95,7 @@ ssh winbuild 'cd C:\Dev_Code\caldesk && powershell -ExecutionPolicy Bypass -File
 | [`docs/BUILD.md`](./docs/BUILD.md) | 构建与发布总览（两平台构建步骤、首次配置、数据位置） |
 | [`docs/WINDOWS-BUILD.md`](./docs/WINDOWS-BUILD.md) | Windows 端「拉取+编译+验收」运行手册 |
 | [`docs/VERSIONING.md`](./docs/VERSIONING.md) | 版本号策略（git 派生，go-around 模式） |
-| [`docs/RELEASING.md`](./docs/RELEASING.md) | 发版打 tag + Gitea/GitHub 推送流程（含公开镜像） |
+| [`docs/RELEASING.md`](./docs/RELEASING.md) | 发版打 tag + GitHub 推送与脱敏自检流程 |
 | [`docs/REMOTE-BUILD.md`](./docs/REMOTE-BUILD.md) | 远程 Windows 构建机：SSH/sshd_config 全部坑 + 克隆 + 远程编译 |
 | [`docs/WIN11-VM.md`](./docs/WIN11-VM.md) | Win11 虚拟机实机调试指南（`tools/winvm.py` + `winvm-agent.ps1`） |
 | [`docs/AI-WINDOWS-TASK.md`](./docs/AI-WINDOWS-TASK.md) | 喂给 Windows 端 AI 插件的构建/验收任务提示词 |

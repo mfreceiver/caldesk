@@ -6,9 +6,9 @@
 
 ## 一、构建机要求
 - **Linux（日常）**：.NET SDK 11（`global.json` 选 11.0.100，`rollForward: latestFeature`）；`export DOTNET_ROOT=$HOME/.dotnet`。
-- **Windows（验收 / 出包）**：Windows 11 + .NET SDK 11；Git（克隆**私有 Gitea origin**，地址见 `docs/LOCAL.md`）。
+- **Windows（验收 / 出包）**：Windows 11 + .NET SDK 11；Git（克隆 `https://github.com/mfreceiver/caldesk.git`）。
 
-> ⚠ **开发只走私有 Gitea origin**（地址在 gitignored 的 `docs/LOCAL.md`）；GitHub 上的 `mfreceiver/caldesk` 仅作公开镜像（单提交、历史已清洗、滞后），**勿克隆/勿用于开发**。
+> ℹ 2026-12 起 `origin` 已统一迁移至 GitHub `mfreceiver/caldesk`（公开单线，提交/tag 须用 GitHub noreply 邮箱）；私人账号与构建机地址仍只放在 gitignored 的 `docs/LOCAL.md`。
 
 ### 一.1 Linux 验证流程（每次改动的门禁）
 ```bash

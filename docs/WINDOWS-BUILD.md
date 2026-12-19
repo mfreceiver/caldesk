@@ -8,7 +8,7 @@
 - **.NET SDK 11**（`global.json` 选 11.0.100，`rollForward: latestFeature`）。检查：`dotnet --version` → `11.0.xxx`。
 - 运行发布产物只需 **x64 .NET Runtime 11**（不需要 Desktop Runtime）。
 - **Git 凭据**已配置（HTTPS 凭据助手 / PAT / SSH key），`git pull` 免输入。
-- 仓库已克隆在 `<your clone path>`，远程 `origin = <私有 Gitea，地址见 docs/LOCAL.md>`（用 HTTPS）。
+- 仓库已克隆在 `<your clone path>`，远程 `origin = https://github.com/mfreceiver/caldesk.git`。
 
 ## 二、标准流程（每次更新）
 ```powershell

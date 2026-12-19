@@ -1,16 +1,18 @@
 # 发布与推送流程（Releasing & Pushing）
 
-CalDesk 的三个发布动作：**日常开发推送（Gitea origin）**、**打版本 tag（release.sh）**、
-**公开镜像推送（GitHub，干净单提交历史）**。版本号模型见 [`VERSIONING.md`](./VERSIONING.md)。
+CalDesk 的发布动作：**日常开发推送（GitHub origin）**、**打版本 tag（release.sh）**、
+**公开仓库脱敏自检（GitHub，保持无私人信息）**。版本号模型见 [`VERSIONING.md`](./VERSIONING.md)。
 
-## 1. 日常开发 → Gitea（origin，私有）
-开发主仓在私有 Gitea。常规：
+## 1. 日常开发 → GitHub（origin，公开单线）
+> 2026-12 起开发主仓已迁移至公开 GitHub `mfreceiver/caldesk`（原私有 Gitea 历史已清理），仅保留干净起点提交。
+
+常规：
 ```bash
 git add -A && git commit -m "..."
 git push origin main
 ```
-- 远端：`origin` = 私有 Gitea（地址见 `docs/LOCAL.md`）。
-- 认证：本机已配 Gitea 凭据；Windows 构建机克隆时用 token + `-c credential.helper=`（见 `REMOTE-BUILD.md` §3）。
+- 远端：`origin` = `https://github.com/mfreceiver/caldesk.git`（或 SSH `git@github.com:mfreceiver/caldesk.git`）。
+- 作者邮箱：必须使用 GitHub noreply 地址（`16054496+mfreceiver@users.noreply.github.com`），否则推送会被 GitHub 邮箱隐私策略拒绝。
 - **不要**把个人信息（server/token/密码）写进任何已跟踪文件——放 `docs/LOCAL.md`（gitignored）。
 
 ## 2. 打版本 tag（里程碑发版）
@@ -42,7 +44,7 @@ rm -rf /tmp/opencode/caldesk-public && mkdir -p /tmp/opencode/caldesk-public
 git -C <repo> archive main | tar -x -C /tmp/opencode/caldesk-public
 cd /tmp/opencode/caldesk-public
 git init -q -b main
-git -c user.name=mfreceiver -c user.email=mfreceiver@gmail.com commit -q -m "CalDesk — public release"
+git -c user.name=mfreceiver -c user.email=16054496+mfreceiver@users.noreply.github.com commit -q -m "CalDesk — public release"
 git remote add origin git@github.com:mfreceiver/caldesk.git
 git push -u origin main
 ```
