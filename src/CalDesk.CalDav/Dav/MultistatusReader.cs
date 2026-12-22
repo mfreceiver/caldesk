@@ -11,6 +11,7 @@ public sealed class DavResponse
     /// <summary>Property values keyed by element local name (case-insensitive).
     /// Only properties from <c>2xx</c> propstats are included.</summary>
     public required IReadOnlyDictionary<string, string> Props { get; init; }
+    public IReadOnlySet<string> RejectedProperties { get; init; } = new HashSet<string>();
 
     /// <summary>The response-level <c>&lt;d:status&gt;</c> value (direct child of
     /// <c>&lt;d:response&gt;</c>, sibling of <c>&lt;d:propstat&gt;</c>). Null when absent.
@@ -60,6 +61,8 @@ public static class MultistatusReader
         {
             XNamespace dav = "DAV:";
             if (doc.Root?.Name != dav + "multistatus") throw new FormatException("Invalid DAV multistatus root.");
+            if (doc.Root.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value)))
+                throw new FormatException("Unexpected text in DAV multistatus.");
             foreach (var element in doc.Root.Elements())
             {
                 if (element.Name == dav + "responsedescription" || element.Name == dav + "sync-token") continue;
@@ -68,7 +71,10 @@ public static class MultistatusReader
                 if (element.Elements(dav + "href").Count() != 1 || propstats.Length == 0 ||
                     propstats.Any(p => p.Elements(dav + "prop").Count() != 1 ||
                         p.Elements(dav + "status").Count() != 1 ||
-                        DavResponse.ParseStatusCode(p.Element(dav + "status")?.Value) is not (>= 200 and < 300)))
+                        (DavResponse.ParseStatusCode(p.Element(dav + "status")?.Value) is not (>= 200 and < 300)
+                            && !(DavResponse.ParseStatusCode(p.Element(dav + "status")?.Value) == 404
+                                && p.Element(dav + "prop")!.Elements().Any()
+                                && p.Element(dav + "prop")!.Elements().All(e => e.Name == dav + "getetag")))))
                     throw new FormatException("Incomplete DAV response.");
             }
         }
@@ -83,6 +89,7 @@ public static class MultistatusReader
             var responseStatus = resp.Elements().FirstOrDefault(e => e.Name.LocalName == "status")?.Value;
 
             var props = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var propstat in Children(resp, "propstat"))
             {
@@ -92,6 +99,8 @@ public static class MultistatusReader
                 // would silently clobber good values from a sibling 200 propstat (RFC 4918 §13.1).
                 if (statusEl is not null && !IsSuccessStatus(statusEl.Value))
                 {
+                    if (DavResponse.ParseStatusCode(statusEl.Value) != 404)
+                        foreach (var property in Children(propstat, "prop").SelectMany(p => p.Elements())) rejected.Add(property.Name.LocalName);
                     continue;
                 }
 
@@ -116,7 +125,7 @@ public static class MultistatusReader
                 }
             }
 
-            responses.Add(new DavResponse { Href = href, Props = props, Status = responseStatus });
+            responses.Add(new DavResponse { Href = href, Props = props, Status = responseStatus, RejectedProperties = rejected });
         }
 
         var syncToken = Children(doc.Root, "sync-token").FirstOrDefault()?.Value.Trim();

@@ -8,45 +8,79 @@ namespace CalDesk.CalDav;
 
 public sealed partial class CalDavClient
 {
-    internal sealed record TodoDiscovery(IReadOnlyList<CalendarInfo> Lists, Uri? CoveredCollection);
+    internal sealed record TodoDiscovery(IReadOnlyList<CalendarInfo> Lists, Uri? CoveredCollection, Exception? Error = null);
 
     public async Task<IReadOnlyList<CalendarInfo>> DiscoverTodoListsAsync(CancellationToken ct = default) =>
         (await DiscoverTodosWithCoverageAsync(ct).ConfigureAwait(false)).Lists;
 
     internal async Task<TodoDiscovery> DiscoverTodosWithCoverageAsync(CancellationToken ct)
     {
+        Exception? failure = null;
         foreach (var path in new[] { "/.well-known/caldav", "/" })
         {
+            var principalFound = false;
             try
             {
-                var principal = await PropfindSingleValueAsync(path, RequestBodies.Principal, "current-user-principal", 0, ct).ConfigureAwait(false);
+                var principal = await TodoDiscoveryValueAsync(path, RequestBodies.Principal, "current-user-principal", ct).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(principal)) continue;
-                var home = await PropfindSingleValueAsync(principal, RequestBodies.HomeSet, "calendar-home-set", 0, ct).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(home)) return await EnumerateTodosAsync(home, ct).ConfigureAwait(false);
+                principalFound = true;
+                var home = await TodoDiscoveryValueAsync(principal, RequestBodies.HomeSet, "calendar-home-set", ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(home))
+                {
+                    try { return await EnumerateTodosAsync(home, ct).ConfigureAwait(false); }
+                    catch (CalDavException ex) when (CanTryDiscoveryFallback(ex)) { failure = ex; }
+                }
             }
-            catch (CalDavException ex) when (CanTryDiscoveryFallback(ex)) { }
+            catch (CalDavException ex) when (CanTryDiscoveryFallback(ex)) { if (principalFound || ex.StatusCode != 404) failure ??= ex; }
+            catch (FormatException ex) { failure ??= ex; }
         }
 
         var configuredPath = ToPath(Account.ServerUrl);
         try
         {
             var result = await EnumerateTodosAsync(configuredPath, ct).ConfigureAwait(false);
-            if (result.Lists.Count > 0 || result.CoveredCollection is not null) return result;
+            failure ??= result.Error;
+            if (result.Lists.Count > 0 || result.CoveredCollection is not null)
+                return failure is null ? result : result with { CoveredCollection = null, Error = failure };
         }
-        catch (CalDavException ex) when (CanTryDiscoveryFallback(ex)) { }
-        var single = await TryAsSingleCalendarAsync(configuredPath, MultistatusReader.IsTodoList, ct).ConfigureAwait(false);
-        return new TodoDiscovery(single is null ? [] : [single], null);
+        catch (CalDavException ex) when (CanTryDiscoveryFallback(ex)) { failure = ex; }
+        var (ms, target) = await SendDavAsync("PROPFIND", configuredPath, RequestBodies.CalendarProps, "0", ct, validateTodoDiscovery: true).ConfigureAwait(false);
+        var response = ms.Responses.FirstOrDefault();
+        if (response is not null && (response.IsFailure || response.RejectedProperties.Overlaps(["resourcetype", "supported-calendar-component-set"])))
+            failure ??= new InvalidOperationException("Task discovery resource could not be read.");
+        CalendarInfo? single = null;
+        if (response is not null && !string.IsNullOrWhiteSpace(response.Href) && MultistatusReader.IsTodoList(response))
+        {
+            var uri = ResolveRequestTarget("PROPFIND", response.Href, WithTrailingSlash(target));
+            if (WithTrailingSlash(uri) == WithTrailingSlash(target))
+            {
+                single = new CalendarInfo { AccountId = Account.Id, RemoteUrl = uri.AbsoluteUri };
+                ApplyCalendarProps(single, response);
+            }
+        }
+        return new TodoDiscovery(single is null ? [] : [single], null, failure);
+    }
+
+    private async Task<string?> TodoDiscoveryValueAsync(string path, string body, string property, CancellationToken ct)
+    {
+        var (ms, target) = await SendDavAsync("PROPFIND", path, body, "0", ct, validateTodoDiscovery: true).ConfigureAwait(false);
+        var response = ms.Responses.FirstOrDefault();
+        if (response is not null && (response.IsFailure || response.RejectedProperties.Contains(property)))
+            throw new FormatException($"Task discovery property {property} could not be read.");
+        var href = response?.Props.GetValueOrDefault(property)?.Trim();
+        return string.IsNullOrEmpty(href) ? null : ResolveRequestTarget("PROPFIND", href, target).PathAndQuery;
     }
 
     private async Task<TodoDiscovery> EnumerateTodosAsync(string path, CancellationToken ct)
     {
-        var (ms, target) = await SendDavAsync("PROPFIND", path, RequestBodies.CalendarProps, "1", ct).ConfigureAwait(false);
+        var (ms, target) = await SendDavAsync("PROPFIND", path, RequestBodies.CalendarProps, "1", ct, validateTodoDiscovery: true).ConfigureAwait(false);
         var collection = WithTrailingSlash(target);
         var lists = new List<CalendarInfo>();
         foreach (var response in ms.Responses.Where(MultistatusReader.IsTodoList))
         {
             if (string.IsNullOrWhiteSpace(response.Href)) continue;
             var info = new CalendarInfo { AccountId = Account.Id, RemoteUrl = ResolveRequestTarget("PROPFIND", response.Href, collection).AbsoluteUri };
+            if (WithTrailingSlash(new Uri(info.RemoteUrl)) != collection && !CoversTodoList(collection, info.RemoteUrl)) continue;
             ApplyCalendarProps(info, response);
             lists.Add(info);
         }
@@ -55,9 +89,12 @@ public sealed partial class CalDavClient
             && r.Props.TryGetValue("resourcetype", out var type) && type.Split(' ').Contains("collection"))
             && ms.Responses.All(r => (r.Status is null || r.StatusCode is >= 200 and < 300)
                 && !string.IsNullOrWhiteSpace(r.Href) && r.Props.ContainsKey("resourcetype")
+                && !r.RejectedProperties.Overlaps(["resourcetype", "supported-calendar-component-set"])
                 && (WithTrailingSlash(ResolveRequestTarget("PROPFIND", r.Href, collection)) == collection
                     || CoversTodoList(collection, ResolveRequestTarget("PROPFIND", r.Href, collection).AbsoluteUri)));
-        return new TodoDiscovery(lists, complete ? collection : null);
+        var failure = ms.Responses.Any(r => r.IsFailure || r.RejectedProperties.Overlaps(["resourcetype", "supported-calendar-component-set"]))
+            ? new InvalidOperationException("Some task discovery resources could not be read.") : null;
+        return new TodoDiscovery(lists, complete ? collection : null, failure);
     }
 
     internal static bool CoversTodoList(Uri? collection, string listUrl)

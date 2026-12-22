@@ -17,6 +17,8 @@ public class TodoTransportTests
     [InlineData(HttpStatusCode.MultiStatus, "")]
     [InlineData(HttpStatusCode.MultiStatus, "<html/>")]
     [InlineData(HttpStatusCode.MultiStatus, "<multistatus/>")]
+    [InlineData(HttpStatusCode.MultiStatus, "<d:multistatus xmlns:d=\"DAV:\">maintenance</d:multistatus>")]
+    [InlineData(HttpStatusCode.MultiStatus, "<d:multistatus xmlns:d=\"DAV:\"><![CDATA[maintenance]]></d:multistatus>")]
     public async Task InvalidFullReportIsRejected(HttpStatusCode status, string body)
     {
         var client = new CalDavClient(new Account(), new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) }))), new Uri("https://example.test/"));
@@ -68,11 +70,53 @@ public class TodoTransportTests
         Assert.Null(result.CoveredCollection);
     }
 
+    [Theory]
+    [InlineData("wrong-home")]
+    [InlineData("home-503")]
+    [InlineData("home-403")]
+    [InlineData("resource-403")]
+    public async Task DiscoveryFailureNeverProvesEmptyCoverage(string scenario)
+    {
+        static string Prop(string path, string body, string status = "200 OK") =>
+            $"<d:response><d:href>{path}</d:href><d:propstat><d:prop>{body}</d:prop><d:status>HTTP/1.1 {status}</d:status></d:propstat></d:response>";
+        var handler = new Handler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var depth = req.Headers.GetValues("Depth").Single();
+            if (path == "/principal/" && scenario == "home-503")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            var body = path switch
+            {
+                "/.well-known/caldav" when scenario != "resource-403" => Prop(path, "<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>"),
+                "/principal/" when scenario == "wrong-home" => Prop(path, "<w:calendar-home-set><d:href>/home/</d:href></w:calendar-home-set>"),
+                "/principal/" => Prop(path, "<c:calendar-home-set/>", "403 Forbidden"),
+                "/configured/" when depth == "1" => Prop(path, "<d:resourcetype><d:collection/></d:resourcetype>") + (scenario == "resource-403" ? "<d:response><d:href>/configured/tasks/</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response>" : ""),
+                "/home/" => Prop(path, "<d:resourcetype><d:collection/></d:resourcetype>"),
+                _ => ""
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent($"<d:multistatus xmlns:d='DAV:' xmlns:c='urn:ietf:params:xml:ns:caldav' xmlns:w='urn:wrong'>{body}</d:multistatus>") });
+        });
+        var account = new Account { ServerUrl = "https://example.test/configured/" };
+        var client = new CalDavClient(account, new HttpClient(handler), new Uri(account.ServerUrl));
+        var result = await client.DiscoverTodosWithCoverageAsync(default);
+        Assert.NotNull(result.Error);
+        Assert.Null(result.CoveredCollection);
+    }
+
     [Fact]
     public async Task EmptyValidFullReportIsAccepted()
     {
         var client = new CalDavClient(new Account(), new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent("<d:multistatus xmlns:d=\"DAV:\"/>") }))), new Uri("https://example.test/"));
         Assert.Empty(await client.QueryTodosAsync(new CalendarInfo { RemoteUrl = "https://example.test/tasks/" }));
+    }
+
+    [Fact]
+    public async Task ReportWithMissingEtagPropertyStillReturnsTask()
+    {
+        const string xml = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/tasks/a.ics</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop><c:calendar-data>BEGIN:VCALENDAR&#13;&#10;VERSION:2.0&#13;&#10;BEGIN:VTODO&#13;&#10;UID:a&#13;&#10;SUMMARY:Task&#13;&#10;END:VTODO&#13;&#10;END:VCALENDAR</c:calendar-data></d:prop></d:propstat><d:propstat><d:status>HTTP/1.1 404 Not Found</d:status><d:prop><d:getetag/></d:prop></d:propstat></d:response></d:multistatus>";
+        var client = new CalDavClient(new Account(), new HttpClient(new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent(xml) }))), new Uri("https://example.test/"));
+        var task = Assert.Single(await client.QueryTodosAsync(new CalendarInfo { RemoteUrl = "https://example.test/tasks/" }));
+        Assert.Null(task.Resource.ETag);
     }
 
     [Fact]

@@ -422,7 +422,7 @@ public sealed partial class CalDavClient : ICalDavClient
     // ---- low-level HTTP ----------------------------------------------------
 
     private async Task<(Multistatus Status, Uri Target)> SendDavAsync(
-        string method, string path, string body, string depth, CancellationToken ct, bool strictMultistatus = false, bool exactTarget = false)
+        string method, string path, string body, string depth, CancellationToken ct, bool strictMultistatus = false, bool exactTarget = false, bool validateTodoDiscovery = false)
     {
         using var resp = await SendRawAsync(method, path, body, "application/xml",
             req => req.Headers.TryAddWithoutValidation("Depth", depth), ct, exactTarget).ConfigureAwait(false);
@@ -439,6 +439,16 @@ public sealed partial class CalDavClient : ICalDavClient
         var xml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         try
         {
+            if (validateTodoDiscovery)
+            {
+                var doc = System.Xml.Linq.XDocument.Parse(xml);
+                System.Xml.Linq.XNamespace dav = "DAV:";
+                System.Xml.Linq.XNamespace cal = "urn:ietf:params:xml:ns:caldav";
+                if (doc.Root?.Name != dav + "multistatus" || doc.Descendants().Any(e =>
+                    (e.Name.LocalName is "response" or "href" or "propstat" or "prop" or "status" or "resourcetype" or "collection" or "current-user-principal") && e.Name.Namespace != dav ||
+                    (e.Name.LocalName is "calendar" or "supported-calendar-component-set" or "comp" or "calendar-home-set") && e.Name.Namespace != cal))
+                    throw new FormatException("Invalid task discovery namespace.");
+            }
             return (MultistatusReader.Read(xml, strictMultistatus), target);
         }
         catch (XmlException ex)

@@ -33,6 +33,32 @@ public sealed class TodoSyncEngineTests
         public Task ResolveConflictAsync(Guid accountId, string listUrl, TodoResource expected, bool acceptServer, CancellationToken ct = default) => Task.CompletedTask;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvalidDiscoveryPreservesCachedListAndReportsError(bool wrongNamespace)
+    {
+        var account = new Account { ServerUrl = "https://example.test/" };
+        var store = new Store();
+        store.Lists.Add(new CalendarInfo { AccountId = account.Id, RemoteUrl = "https://example.test/home/tasks/" });
+        var client = new CalDavClient(account, new HttpClient(new Handler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var xml = path switch
+            {
+                "/.well-known/caldav" => "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal></d:prop></d:propstat></d:response></d:multistatus>",
+                "/principal/" => "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/principal/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set></d:prop></d:propstat></d:response></d:multistatus>",
+                "/home/" => $"<d:multistatus xmlns:d=\"{(wrongNamespace ? "urn:wrong" : "DAV:")}\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/home/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/home/tasks/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop></d:propstat><d:propstat><d:status>403 Forbidden</d:status><d:prop><c:supported-calendar-component-set/></d:prop></d:propstat></d:response></d:multistatus>",
+                _ => throw new InvalidOperationException("Unexpected request")
+            };
+            return new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent(xml) };
+        })), new Uri(account.ServerUrl));
+        var result = await new TodoSyncEngine(client, store).SyncAsync();
+        Assert.NotNull(result.DiscoveryError);
+        Assert.Empty(store.Cached);
+        Assert.False(store.Lists[0].IsMissingOnServer);
+    }
+
     [Fact]
     public async Task DiscoveryFailureDoesNotClearCachedResources()
     {
@@ -71,12 +97,14 @@ public sealed class TodoSyncEngineTests
         const string principal = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal></d:prop></d:propstat></d:response></d:multistatus>";
         const string home = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/principal/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set></d:prop></d:propstat></d:response></d:multistatus>";
         var listing = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/home/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat><d:propstat><d:status>404 Not Found</d:status><d:prop><d:displayname/></d:prop></d:propstat></d:response>" + (failedResource ? "<d:response><d:href>/home/blocked/</d:href><d:status>403 Forbidden</d:status></d:response>" : "") + "</d:multistatus>";
+        if (failedResource) listing = listing.Replace("</d:multistatus>", "<d:response xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:href>/home/valid/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:resourcetype><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response></d:multistatus>");
         var account = new Account { ServerUrl = "https://example.test/" };
         var store = new Store();
         store.Lists.Add(new CalendarInfo { AccountId = account.Id, RemoteUrl = "https://example.test/home/gone/" });
         store.Lists.Add(new CalendarInfo { AccountId = account.Id, RemoteUrl = "https://example.test/other/gone/" });
         var client = new CalDavClient(account, new HttpClient(new Handler(req =>
         {
+            if (req.Method.Method == "REPORT") return new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent("<d:multistatus xmlns:d=\"DAV:\"/>") };
             Assert.Equal("PROPFIND", req.Method.Method);
             var depth = req.Headers.GetValues("Depth").Single();
             var body = (req.RequestUri!.AbsolutePath, depth) switch
@@ -89,9 +117,8 @@ public sealed class TodoSyncEngineTests
             return new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent(body) };
         })), new Uri(account.ServerUrl));
         var result = await new TodoSyncEngine(client, store).SyncAsync();
-        Assert.Null(result.DiscoveryError);
-        if (failedResource) Assert.Empty(store.Cached);
-        else Assert.Equal("https://example.test/home/gone/", Assert.Single(store.Cached).RemoteUrl);
+        if (failedResource) { Assert.NotNull(result.DiscoveryError); Assert.Equal("https://example.test/home/valid/", Assert.Single(store.Cached).RemoteUrl); Assert.Equal(1, store.Merges); }
+        else { Assert.Null(result.DiscoveryError); Assert.Equal("https://example.test/home/gone/", Assert.Single(store.Cached).RemoteUrl); }
         Assert.False(store.Lists[1].IsMissingOnServer);
     }
 
@@ -111,13 +138,14 @@ public sealed class TodoSyncEngineTests
             {
                 ("/.well-known/caldav", "0") => "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal></d:prop></d:propstat></d:response></d:multistatus>",
                 ("/principal/", "0") => "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/principal/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set></d:prop></d:propstat></d:response></d:multistatus>",
-                ("/", "0") or ("/configured/", "1") or ("/configured/", "0") => "<d:multistatus xmlns:d=\"DAV:\"/>",
+                ("/configured/", "1") => "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/configured/</d:href><d:propstat><d:status>200 OK</d:status><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>",
+                ("/", "0") or ("/configured/", "0") => "<d:multistatus xmlns:d=\"DAV:\"/>",
                 _ => throw new InvalidOperationException("Unexpected discovery request.")
             };
             return new HttpResponseMessage(HttpStatusCode.MultiStatus) { Content = new StringContent(body) };
         })), new Uri(account.ServerUrl));
         var result = await new TodoSyncEngine(client, store).SyncAsync();
-        Assert.Null(result.DiscoveryError);
+        Assert.NotNull(result.DiscoveryError);
         Assert.Empty(store.Cached);
         Assert.False(store.Lists[0].IsMissingOnServer);
     }

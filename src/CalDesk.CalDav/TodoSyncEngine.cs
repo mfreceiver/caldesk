@@ -14,11 +14,13 @@ public sealed class TodoSyncEngine(CalDavClient client, ITodoStore store)
     {
         IReadOnlyList<CalendarInfo> lists;
         Uri? coveredCollection;
+        Exception? discoveryError;
         try
         {
             var discovery = await client.DiscoverTodosWithCoverageAsync(ct).ConfigureAwait(false);
             lists = discovery.Lists;
             coveredCollection = discovery.CoveredCollection;
+            discoveryError = discovery.Error;
             if (lists.Any(l => l.AccountId != client.Account.Id) ||
                 lists.Select(l => l.RemoteUrl).Distinct(StringComparer.Ordinal).Count() != lists.Count)
                 throw new InvalidOperationException("Invalid task list discovery result.");
@@ -75,7 +77,7 @@ public sealed class TodoSyncEngine(CalDavClient client, ITodoStore store)
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { results.Add(new TodoListSyncResult(list.RemoteUrl, ex)); }
         }
-        return new TodoSyncResult(results, null);
+        return new TodoSyncResult(results, discoveryError);
     }
 
     private async Task<List<(string Href, Exception Error)>> UploadAsync(CalendarInfo list, CancellationToken ct)

@@ -446,6 +446,11 @@ public sealed class CalDavDiscoveryTests
         handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principal/"));
         handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/home/"));
         handler.Enqueue(HttpStatusCode.MultiStatus, xml);
+        Assert.Empty(await client.DiscoverTodoListsAsync()); // The reported task is outside /home/.
+
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principal/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, xml);
         Assert.Equal(Origin + "tasks/", Assert.Single(await client.DiscoverTodoListsAsync()).RemoteUrl);
     }
 
