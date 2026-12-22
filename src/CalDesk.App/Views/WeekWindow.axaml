@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="CalDesk.App.Views.WeekWindow"
         xmlns:vm="using:CalDesk.App.ViewModels"
+        xmlns:conv="using:CalDesk.App.Converters"
         xmlns:core="using:CalDesk.Core.Models"
         xmlns:controls="using:CalDesk.App.Controls"
         x:DataType="vm:WeekViewModel"
@@ -16,6 +17,7 @@
         <KeyBinding Gesture="Ctrl+Right" Command="{Binding NextWeekCommand}" />
     </Window.KeyBindings>
     <Window.Resources>
+        <conv:TodoDayConverter x:Key="TodoDayConverter" />
         <!-- Delete menu. The popup is not part of the window tree (§5), so the owning row hands the
              menu what it needs when it is requested (OnEventRowContextRequested names the row as
              PlacementTarget, which Avalonia does not set by itself): the window's DeleteCommand
@@ -229,8 +231,20 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
 
-                                        <TextBlock Text="暂无事项" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}"
-                                                   Margin="2,2,0,0" IsVisible="{Binding IsEmpty}" />
+                                        <StackPanel x:DataType="conv:TodoDayDisplay">
+                                            <StackPanel.DataContext>
+                                                <MultiBinding Converter="{StaticResource TodoDayConverter}">
+                                                    <Binding Path="$parent[Border].((core:WeekDay)DataContext).Date" />
+                                                    <Binding Path="$parent[Window].((vm:WeekViewModel)DataContext).TodoProjection" />
+                                                    <Binding Path="$parent[Border].((core:WeekDay)DataContext).IsEmpty" />
+                                                </MultiBinding>
+                                            </StackPanel.DataContext>
+                                            <Button IsVisible="{Binding HasItems}" Theme="{StaticResource RowButton}" Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).OpenTodoCommand}" CommandParameter="{Binding First}" ToolTip.Tip="{Binding First.Title}">
+                                                <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding First.Title, StringFormat='□ {0}'}" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" Text="{Binding First.Progress}" /></Grid>
+                                            </Button>
+                                            <Button IsVisible="{Binding HasRemainder}" Content="{Binding Remainder}" Theme="{StaticResource RowButton}" Command="{Binding $parent[Window].((vm:WeekViewModel)DataContext).OpenTodoDateCommand}" CommandParameter="{Binding Date}" />
+                                            <TextBlock Text="暂无事项" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" Margin="2,2,0,0" IsVisible="{Binding ShowEmpty}" />
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
@@ -239,10 +253,11 @@
                 </ScrollViewer>
 
                 <!-- status + resize grip (今天 lives in the header) -->
-                <Grid Grid.Row="2" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+                <Grid Grid.Row="2" Margin="0,8,0,0" ColumnDefinitions="*,Auto,Auto">
                     <ContentControl Content="{Binding Sync}" ContentTemplate="{StaticResource SyncStatusButton}" />
                     <!-- Bottom-right grip for the borderless resizable window. -->
-                    <Border Grid.Column="1" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
+                    <Button Grid.Column="1" Content="{Binding TodoFooterLabel}" Theme="{StaticResource GhostButton}" Click="OnTodos" />
+                    <Border Grid.Column="2" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
                             Cursor="BottomRightCorner" VerticalAlignment="Bottom" Background="Transparent"
                             PointerPressed="OnResizeGrip" ToolTip.Tip="拖动调整大小">
                         <Path Data="M 2,12 L 12,2 M 7,12 L 12,7" Stroke="{DynamicResource MutedForegroundBrush}" StrokeThickness="1" />

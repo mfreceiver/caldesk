@@ -2612,3 +2612,37 @@ class RepairTrayOverflowContractTest(_TrayDriverCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TrayQuickAddRegressionTest(unittest.TestCase):
+    def test_exact_menu_and_reject_missing_or_reordered_todo(self) -> None:
+        names = ["显示／隐藏日历", "新建事项", "新建待办", "立即同步", "同步状态与冲突", "设置", "关于", "退出"]
+        drv = mock.Mock()
+        for items, succeeds in ((names, True), (names[:2] + names[3:], False), (names[:1] + names[2:3] + names[1:2] + names[3:], False)):
+            drv.get_tray_menu_items.return_value = [{"Text": name} for name in items]
+            if succeeds:
+                self.assertEqual(b3._assert_tray_menu(drv), names)
+            else:
+                with self.assertRaises(ScenarioFailure):
+                    b3._assert_tray_menu(drv)
+
+    def test_scenario_checks_both_quick_add_modes(self) -> None:
+        source = Path(b3.__file__).read_text(encoding="utf-8")
+        self.assertIn('for item, field in (("新建事项", "开始日期"), ("新建待办", "截止日期")):', source)
+        self.assertIn('menu_check[item] = _verify_tray_quick_add(drv, item, field)', source)
+
+    def test_quick_add_click_verifies_mode_and_closes(self) -> None:
+        for item, field in (("新建事项", "开始日期"), ("新建待办", "截止日期")):
+            with self.subTest(item=item):
+                drv = mock.Mock()
+                drv.wait_exact_window_open.return_value = {"Hwnd": 123}
+                drv.uia.return_value = [{"rect": {"x": 1}, "isOffscreen": False}]
+                with mock.patch.object(b3, "_close_dialog") as close:
+                    result = b3._verify_tray_quick_add(drv, item, field)
+                drv.click_tray_menu.assert_called_once_with(item)
+                drv.wait_exact_window_open.assert_called_once_with("新建事项", timeout=12)
+                drv.uia.assert_called_once_with(title="新建事项", exact_title=True, hwnd=123, name=field, exact=True)
+                close.assert_called_once_with(drv, "新建事项")
+                self.assertTrue(result["closed"])
+                drv.uia.return_value = []
+                with self.assertRaises(ScenarioFailure):
+                    b3._verify_tray_quick_add(drv, item, field)

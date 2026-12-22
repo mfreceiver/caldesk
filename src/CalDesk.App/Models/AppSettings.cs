@@ -64,6 +64,8 @@ public sealed class AppSettings
 
     public Guid? DefaultCalendarId { get; set; }
 
+    public Dictionary<Guid, TodoPreferences> TodoPreferences { get; set; } = [];
+
     /// <summary>Font size tier; swapped at runtime via <c>App.ApplyFontSize</c>.</summary>
     public FontSizeLevel FontSize { get; set; } = FontSizeLevel.Small;
 
@@ -85,4 +87,12 @@ public sealed class AppSettings
 
     /// <summary>Persisted month-window height (DIU). NaN = use default size.</summary>
     public double MonthWindowHeight { get; set; } = double.NaN;
+}
+
+/// <summary>Account-scoped task display and write preferences.</summary>
+public sealed class TodoPreferences
+{
+    public string? DefaultList { get; set; }
+    public bool ShowOnCalendar { get; set; } = true;
+    public List<string>? VisibleLists { get; set; }
 }

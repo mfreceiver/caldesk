@@ -17,6 +17,7 @@ public partial class QuickAddWindow : Window
     /// <summary>What a drag gesture asks for: the native move loop, unless a test substitutes a
     /// recorder (under the headless platform the move loop is a no-op).</summary>
     internal Action<PointerPressedEventArgs> MoveDragRequested { get; set; }
+    internal Func<bool> ConfirmDiscardTodo { get; set; } = () => false;
 
     public QuickAddWindow()
     {
@@ -39,9 +40,11 @@ public partial class QuickAddWindow : Window
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
 
         Opened += OnOpened;
+        AddHandler(KeyDownEvent, OnPreviewKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
-            if (DataContext is QuickAddViewModel { IsBusy: true })
+            if (DataContext is QuickAddViewModel vm && (vm.IsBusy ||
+                (vm.IsTodo && !vm.TodoSaved && !string.IsNullOrWhiteSpace(vm.Title) && !ConfirmDiscardTodo())))
                 e.Cancel = true;
         };
 
@@ -69,6 +72,23 @@ public partial class QuickAddWindow : Window
             }
         };
     }
+
+    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || DataContext is not QuickAddViewModel { IsTodo: true } vm || string.IsNullOrWhiteSpace(vm.Title))
+            return;
+        if (TodoPicker.IsDropDownOpen)
+        {
+            TodoPicker.IsDropDownOpen = false;
+            e.Handled = true;
+            return;
+        }
+        e.Handled = true;
+        Close();
+    }
+
+    private void OnEventKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel vm) vm.IsTodo = false; }
+    private void OnTodoKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel vm) vm.IsTodo = true; }
 
     private void OnOpened(object? sender, EventArgs e)
     {

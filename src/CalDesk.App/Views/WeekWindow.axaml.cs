@@ -110,4 +110,16 @@ public partial class WeekWindow : Window, ICalendarWindow
 
     private void OnResizeGrip(object? sender, PointerPressedEventArgs e) =>
         CalendarGadgetChrome.HandleResizeGrip(this, sender, e);
+
+    protected override void OnKeyDown(Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key == Avalonia.Input.Key.T && e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift))
+        {
+            (Application.Current as App)?.OpenNewTodo();
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    private void OnTodos(object? sender, RoutedEventArgs e) => (Application.Current as App)?.OpenTodos();
 }

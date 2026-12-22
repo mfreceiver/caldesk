@@ -10,6 +10,8 @@ public sealed class DayChangeWatcher : IDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly Func<DateTime> _now;
+    private readonly Func<TimeZoneInfo> _timeZone;
+    private TimeZoneInfo _lastTimeZone;
     private readonly Func<DateOnly, DateOnly, Task> _onDayChanged;
     private readonly DispatcherTimer _timer;
     private DateOnly _lastKnownToday;
@@ -18,11 +20,13 @@ public sealed class DayChangeWatcher : IDisposable
 
     /// <summary>Creates an inactive watcher with an optional clock for date checks.</summary>
     public DayChangeWatcher(Dispatcher dispatcher, Func<DateOnly, DateOnly, Task> onDayChanged,
-        Func<DateTime>? nowProvider = null)
+        Func<DateTime>? nowProvider = null, Func<TimeZoneInfo>? timeZoneProvider = null)
     {
         _dispatcher = dispatcher;
         _onDayChanged = onDayChanged;
         _now = nowProvider ?? (() => DateTime.Now);
+        _timeZone = timeZoneProvider ?? (() => TimeZoneInfo.Local);
+        _lastTimeZone = _timeZone();
         _lastKnownToday = DateOnly.FromDateTime(_now());
         // Avalonia's timer is bound to the UI thread by itself; there is no priority or dispatcher to pass.
         _timer = new DispatcherTimer();
@@ -79,14 +83,17 @@ public sealed class DayChangeWatcher : IDisposable
         _checking = true;
         try
         {
+            TimeZoneInfo.ClearCachedData();
             var now = _now();
+            var zone = _timeZone();
             var secondsToMidnight = (now.Date.AddDays(1) - now).TotalSeconds;
             _timer.Interval = TimeSpan.FromSeconds(Math.Clamp(secondsToMidnight + 2, 2, 30));
             var today = DateOnly.FromDateTime(now);
-            if (today == _lastKnownToday) return;
+            if (today == _lastKnownToday && zone.Id == _lastTimeZone.Id && zone.HasSameRules(_lastTimeZone)) return;
 
             await _onDayChanged(_lastKnownToday, today);
             _lastKnownToday = today;
+            _lastTimeZone = zone;
         }
         catch (Exception ex)
         {

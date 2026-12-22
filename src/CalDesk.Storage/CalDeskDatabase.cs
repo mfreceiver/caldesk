@@ -10,7 +10,7 @@ namespace CalDesk.Storage;
 /// ambient transaction is active (see <see cref="RunInTransactionAsync"/>) the
 /// command binds to the shared connection + transaction, otherwise a fresh
 /// connection is opened and disposed with the command.</summary>
-public sealed class CalDeskDatabase
+public sealed partial class CalDeskDatabase
 {
     private readonly string _connectionString;
 
@@ -121,6 +121,9 @@ public sealed class CalDeskDatabase
     {
         MigrateV1Async,
         MigrateV2Async,
+        MigrateTodosAsync,
+        MigrateTodoConflictsAsync,
+        MigrateTodoSafetyAsync,
     };
 
     /// <summary>Migration v1: the full initial schema (foreign keys with cascade,

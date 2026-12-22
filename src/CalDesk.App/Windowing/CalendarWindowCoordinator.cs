@@ -48,6 +48,7 @@ internal sealed class CalendarWindowCoordinator : IDisposable
     private Window? _lastShown;
     private bool _refreshPending;
     private bool _disposed;
+    private DateOnly? _weekAtMonthExit;
 
     public CalendarWindowCoordinator(SettingsService settings, WeekViewModel week, MonthViewModel month, Action checkDate,
         IGadgetWindowPlatform? platform = null, Func<Action, IDebouncedAction>? debounceFactory = null,
@@ -159,6 +160,12 @@ internal sealed class CalendarWindowCoordinator : IDisposable
 
     public Task ChangeDayAsync(DateOnly oldToday, DateOnly newToday)
     {
+        var now = DateTimeOffset.Now;
+        _weekVm.ReprojectTodos(now, TimeZoneInfo.Local);
+        _monthVm.ReprojectTodos(now, TimeZoneInfo.Local);
+        if (oldToday == newToday)
+            return RefreshAsync();
+
         var oldMonday = WeekViewModel.MondayOf(oldToday.ToDateTime(TimeOnly.MinValue));
         var newMonday = WeekViewModel.MondayOf(newToday.ToDateTime(TimeOnly.MinValue));
         var week = _weekVm.WeekStart == oldMonday ? _weekVm.NavigateTo(newMonday) : _weekVm.LoadAsync();
@@ -202,7 +209,11 @@ internal sealed class CalendarWindowCoordinator : IDisposable
     private void OpenMonth()
     {
         ShowWindow(_month, _monthGadget);
-        _ = StartupLog.ObserveAsync(_monthVm.NavigateTo(DateOnly.FromDateTime(DateTime.Today), selectAnchor: true), "Opening month view");
+        var anchor = _monthVm.SelectedDate ?? DateOnly.FromDateTime(DateTime.Today);
+        if (_weekAtMonthExit is { } previous ? _weekVm.WeekStart != previous
+            : _weekVm.WeekStart != default && _weekVm.WeekStart != WeekViewModel.MondayOf(DateTime.Today))
+            anchor = _weekVm.WeekStart;
+        _ = StartupLog.ObserveAsync(_monthVm.NavigateTo(anchor, selectAnchor: true), "Opening month view");
         HideWindow(_week);
         _settings.Current.LastViewMode = ViewMode.Month;
         CommitSettings();
@@ -211,6 +222,9 @@ internal sealed class CalendarWindowCoordinator : IDisposable
     private void BackToWeek()
     {
         _checkDate();
+        if (_monthVm.SelectedDate is { } selected)
+            _ = StartupLog.ObserveAsync(_weekVm.NavigateTo(WeekViewModel.MondayOf(selected.ToDateTime(TimeOnly.MinValue))), "Opening selected week");
+        _weekAtMonthExit = _weekVm.WeekStart;
         HideWindow(_month);
         ShowWindow(_week, _weekGadget);
         _settings.Current.LastViewMode = ViewMode.Week;
@@ -571,6 +585,17 @@ internal sealed class CalendarWindowCoordinator : IDisposable
         {
             geometry.ClientSize = client;
             RecordSize(isMonth, client.Width, client.Height);
+            var settings = _settings.Current;
+            var hasOrigin = isMonth
+                ? settings.MonthWindowLeftPx.HasValue && settings.MonthWindowTopPx.HasValue
+                    || double.IsFinite(settings.MonthWindowLeft) && double.IsFinite(settings.MonthWindowTop)
+                : settings.WindowLeftPx.HasValue && settings.WindowTopPx.HasValue
+                    || double.IsFinite(settings.WindowLeft) && double.IsFinite(settings.WindowTop);
+            if (!hasOrigin && move is null && geometry.Position is { } origin)
+            {
+                var metrics = WindowMetrics.Snapshot(window, _frameSizeOf);
+                RecordPosition(isMonth, origin, DragScalingOf(window, metrics.FrameRect(origin)));
+            }
         }
         if (move is { } sample)
         {

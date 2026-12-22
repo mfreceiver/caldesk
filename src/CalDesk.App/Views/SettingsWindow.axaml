@@ -69,7 +69,7 @@
             </StackPanel>
         </StackPanel>
         <ScrollViewer Theme="{StaticResource SlimScrollViewer}" VerticalScrollBarVisibility="Auto">
-            <Grid Margin="0,0,8,0" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+            <Grid Margin="0,0,8,0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
 
                 <!-- ===== CalDAV 账户 ===== -->
                 <HeaderedContentControl Grid.Row="0" Header="CalDAV 账户" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10"
@@ -107,6 +107,18 @@
                             <Button Content="测试连接并发现日历" Theme="{StaticResource CardButton}" Command="{Binding TestConnectionCommand}" Padding="14,4" />
                         </WrapPanel>
                     </Grid>
+                </HeaderedContentControl>
+
+                <HeaderedContentControl Grid.Row="5" Header="待办偏好" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10" IsEnabled="{Binding CanEdit}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="默认写入清单" />
+                        <ComboBox ItemsSource="{Binding TodoDefaultOptions}" SelectedItem="{Binding DefaultTodoList}" HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <CheckBox Content="日历显示待办" IsChecked="{Binding ShowTodosOnCalendar}" />
+                        <TextBlock Text="参与显示的清单" />
+                        <ItemsControl ItemsSource="{Binding TodoListRows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow"><CheckBox Content="{Binding Name}" IsChecked="{Binding IsVisible}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    </StackPanel>
                 </HeaderedContentControl>
 
                 <!-- ===== 日历管理（隐藏 + 12 色声明式色板 §3.12） ===== -->

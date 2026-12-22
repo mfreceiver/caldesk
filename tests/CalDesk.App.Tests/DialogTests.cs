@@ -23,6 +23,22 @@ namespace CalDesk.App.Tests;
 /// groups, the sync status window with the runner, and the about box's build version.</summary>
 public sealed class DialogTests
 {
+    [AvaloniaFact]
+    public void TodoWindowWithoutAccountExplainsSetup()
+    {
+        var window = new TodoWindow();
+        window.Show();
+        try
+        {
+            Assert.Contains("配置 CalDAV", Named<TextBlock>(window, "Status").Text);
+            Assert.False(Named<Grid>(window, "Composer").IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static string NewSettingsDirectory() =>
         Path.Combine(Path.GetTempPath(), "caldesk-tests", Guid.NewGuid().ToString("N"));
 
@@ -331,7 +347,7 @@ public sealed class DialogTests
         try
         {
             var groups = window.GetVisualDescendants().OfType<HeaderedContentControl>().Select(control => control.Header as string).ToList();
-            Assert.Equal(["CalDAV 账户", "日历管理", "桌面窗口", "默认属性", "显示"], groups);
+            Assert.Equal(["CalDAV 账户", "待办偏好", "日历管理", "桌面窗口", "默认属性", "显示"], groups);
 
             // One swatch per preset colour per calendar row.
             var swatches = window.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("swatch")).ToList();

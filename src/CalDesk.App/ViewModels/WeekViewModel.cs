@@ -58,6 +58,41 @@ public sealed partial class WeekViewModel : ObservableObject, IRecipient<Calenda
         WeakReferenceMessenger.Default.Register(this);
     }
 
+    private TodoCalendarProjection? _todoProjection;
+
+    /// <summary>Reapply the latest account snapshot when the clock or local time zone changes.</summary>
+    public void SetTodoSnapshot(TodoCalendarSnapshot snapshot, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        _todoProjection = new TodoCalendarProjection(snapshot, now, zone);
+        OnPropertyChanged(nameof(TodoFooterLabel));
+        OnPropertyChanged(nameof(TodoProjection));
+    }
+
+    public void ReprojectTodos(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (_todoProjection is null) return;
+        _todoProjection = _todoProjection.Reproject(now, zone);
+        OnPropertyChanged(nameof(TodoFooterLabel));
+        OnPropertyChanged(nameof(TodoProjection));
+    }
+
+    public TodoCalendarProjection? TodoProjection => _todoProjection;
+
+    public event Action<TodoCalendarIdentity>? TodoOpenRequested;
+
+    [RelayCommand]
+    private void OpenTodo(TodoCalendarItem? item)
+    {
+        if (item is not null) TodoOpenRequested?.Invoke(item.Identity);
+    }
+
+    public event Action<DateOnly>? TodoDateRequested;
+
+    [RelayCommand]
+    private void OpenTodoDate(DateOnly date) => TodoDateRequested?.Invoke(date);
+
+    public string TodoFooterLabel => _todoProjection?.TodayLabel ?? "待办";
+
     /// <summary>Exposes the sync runner so the status bar can bind to its <see cref="SyncRunner.StatusText"/>.</summary>
     public SyncRunner Sync => _sync;
 

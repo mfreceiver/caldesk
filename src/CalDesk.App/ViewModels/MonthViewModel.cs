@@ -58,6 +58,64 @@ public sealed partial class MonthViewModel : ObservableObject, IRecipient<Calend
         WeakReferenceMessenger.Default.Register(this);
     }
 
+    private TodoCalendarProjection? _todoProjection;
+
+    /// <summary>Reapply the latest account snapshot when the clock or local time zone changes.</summary>
+    public void SetTodoSnapshot(TodoCalendarSnapshot snapshot, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        _todoProjection = new TodoCalendarProjection(snapshot, now, zone);
+        OnPropertyChanged(nameof(TodoFooterLabel));
+        OnPropertyChanged(nameof(TodoProjection));
+        OnPropertyChanged(nameof(SelectedTodos));
+        OnPropertyChanged(nameof(HasSelectedTodos));
+        OnPropertyChanged(nameof(IsSelectedDayEmpty));
+    }
+
+    public void ReprojectTodos(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (_todoProjection is null) return;
+        _todoProjection = _todoProjection.Reproject(now, zone);
+        OnPropertyChanged(nameof(TodoFooterLabel));
+        OnPropertyChanged(nameof(TodoProjection));
+        OnPropertyChanged(nameof(SelectedTodos));
+        OnPropertyChanged(nameof(HasSelectedTodos));
+        OnPropertyChanged(nameof(IsSelectedDayEmpty));
+    }
+
+    public TodoCalendarProjection? TodoProjection => _todoProjection;
+
+    public event Action<DateOnly>? TodoDateRequested;
+
+    [RelayCommand]
+    private void OpenTodoDate(DateOnly date) => TodoDateRequested?.Invoke(date);
+
+    public string TodoFooterLabel => _todoProjection?.TodayLabel ?? "待办";
+
+    public IReadOnlyList<TodoCalendarItem> SelectedTodos => SelectedDate is { } date
+        ? _todoProjection?.ForDate(date) ?? Array.Empty<TodoCalendarItem>()
+        : Array.Empty<TodoCalendarItem>();
+
+    public bool HasSelectedTodos => SelectedTodos.Count > 0;
+
+    public bool IsSelectedDayEmpty => SelectedDay?.IsEmpty == true && SelectedTodos.Count == 0;
+
+    partial void OnSelectedDateChanged(DateOnly? value)
+    {
+        OnPropertyChanged(nameof(SelectedTodos));
+        OnPropertyChanged(nameof(HasSelectedTodos));
+        OnPropertyChanged(nameof(IsSelectedDayEmpty));
+    }
+
+    partial void OnSelectedDayChanged(WeekDay? value) => OnPropertyChanged(nameof(IsSelectedDayEmpty));
+
+    public event Action<TodoCalendarIdentity>? TodoOpenRequested;
+
+    [RelayCommand]
+    private void OpenTodo(TodoCalendarItem? item)
+    {
+        if (item is not null) TodoOpenRequested?.Invoke(item.Identity);
+    }
+
     /// <summary>Exposes the sync runner so the status bar can bind to <see cref="SyncRunner.StatusText"/>.</summary>
     public SyncRunner Sync => _sync;
 

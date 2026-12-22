@@ -348,6 +348,37 @@ public sealed class CalendarWindowCoordinatorTests
     }
 
     [AvaloniaFact]
+    public void FirstMonthResize_PersistsTheSystemChosenOriginAcrossRestart()
+    {
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        var settings = new SettingsService(directory);
+        settings.Current.LastViewMode = ViewMode.Month;
+        var platform = new FakeGadgetWindowPlatform();
+        var origin = new PixelPoint(208, 208);
+        using var coordinator = Create(settings, fixture, platform, beforeShow: c =>
+            c.Month.Opened += (_, _) => c.Month.Position = origin);
+
+        var drag = platform.Attached[1];
+        drag.BeginDrag();
+        drag.IsUserSizing = true;
+        HeadlessPlatform.ReportResize(coordinator.Month, new Size(700, 650), WindowResizeReason.User);
+        drag.EndDrag();
+
+        var reloaded = new SettingsService(directory).Load();
+        Assert.Equal(origin.X, reloaded.MonthWindowLeftPx);
+        Assert.Equal(origin.Y, reloaded.MonthWindowTopPx);
+        Assert.Null(reloaded.WindowLeftPx);
+        coordinator.Dispose();
+
+        using var restartedFixture = new CalendarViewFixture();
+        var restartedSettings = new SettingsService(directory);
+        restartedSettings.Load();
+        using var restarted = Create(restartedSettings, restartedFixture, new FakeGadgetWindowPlatform());
+        Assert.Equal(origin, restarted.Month.Position);
+    }
+
+    [AvaloniaFact]
     public void StoredGeometry_IsRestored_AndAnOffScreenWindowIsClamped()
     {
         using var fixture = new CalendarViewFixture();

@@ -368,17 +368,62 @@ public sealed class StorageRepositoryTests
         {
             var db = new CalDeskDatabase(path);
             await db.InitializeAsync();
-            Assert.Equal(2, await GetUserVersionAsync(db));
+            Assert.Equal(5, await GetUserVersionAsync(db));
 
             // Idempotent: re-running init leaves the version unchanged and does not error.
             await db.InitializeAsync();
-            Assert.Equal(2, await GetUserVersionAsync(db));
+            Assert.Equal(5, await GetUserVersionAsync(db));
 
             // The current schema is usable (round-trip an account).
             var svc = new StorageServices(db);
             var id = Guid.NewGuid();
             await svc.Accounts.UpsertAsync(new Account { Id = id, ServerUrl = "u", Username = "n", CredentialTarget = "c" });
             Assert.Equal("n", (await svc.Accounts.GetAsync(id))!.Username);
+        }
+        finally
+        {
+            CleanupDb(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task V4TodoMigrationPreservesDraftsAndExistingTombstones(bool hasTombstones)
+    {
+        var (db, svc, path, _, calendarId) = await SetupWithCalendarAsync();
+        try
+        {
+            var account = (await svc.Calendars.GetAsync(calendarId))!.AccountId;
+            await svc.Todos.CacheListAsync(new CalendarInfo { AccountId = account, RemoteUrl = "tasks", DisplayName = "Tasks" });
+            await svc.Todos.SaveDraftAsync(account, "tasks", "draft", "local", 0);
+            await svc.Todos.MergeRemoteAsync(account, "tasks", [new("deleted", "remote", "etag")]);
+            await svc.Todos.MergeRemoteAsync(account, "tasks", []);
+            await using (var conn = db.CreateConnection())
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    ALTER TABLE todo_lists DROP COLUMN is_missing;
+                    ALTER TABLE todo_outbox DROP COLUMN submitted_data;
+                    ALTER TABLE todo_outbox DROP COLUMN submitted_revision;
+                    PRAGMA user_version = 4;
+                    """ + (hasTombstones ? "" : "DROP TRIGGER todo_record_deleted_revision; DROP TABLE todo_revision_tombstones;");
+                await cmd.ExecuteNonQueryAsync();
+            }
+            await db.InitializeAsync();
+            Assert.Equal(5, await GetUserVersionAsync(db));
+            Assert.False(Assert.Single(await svc.Todos.GetListsAsync(account)).IsMissingOnServer);
+            Assert.Equal("local", Assert.Single(await svc.Todos.GetPendingAsync(account, "tasks")).IcalendarData);
+            await svc.Todos.MergeRemoteAsync(account, "tasks", [new("deleted", "new", "new-etag")]);
+            var restored = (await svc.Todos.GetResourcesAsync(account, "tasks")).Single(x => x.Href == "deleted");
+            Assert.Equal(hasTombstones ? 2 : 1, restored.Revision);
+            await using var connection = db.CreateConnection();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT submitted_data, submitted_revision FROM todo_outbox WHERE href='draft'";
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.True(reader.IsDBNull(0));
+            Assert.True(reader.IsDBNull(1));
         }
         finally
         {
@@ -400,6 +445,9 @@ public sealed class StorageRepositoryTests
             await using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = """
+                    DROP TABLE todo_outbox;
+                    DROP TABLE todo_resources;
+                    DROP TABLE todo_lists;
                     DROP INDEX uniq_events_resource_component;
                     CREATE UNIQUE INDEX uniq_events_calendar_href
                         ON events(calendar_id, remote_href) WHERE remote_href IS NOT NULL;
@@ -412,7 +460,7 @@ public sealed class StorageRepositoryTests
             }
 
             await db.InitializeAsync();
-            Assert.Equal(2, await GetUserVersionAsync(db));
+            Assert.Equal(5, await GetUserVersionAsync(db));
             var cal = (await svc.Calendars.GetAsync(calendarId))!;
             Assert.Equal("Work", cal.DisplayName);
             Assert.False(cal.IsReadOnly);
@@ -420,6 +468,8 @@ public sealed class StorageRepositoryTests
             var row = (await svc.Events.GetAsync(evt.Id))!;
             Assert.Equal(evt.Summary, row.Summary);
             Assert.Null(row.ReminderMinutes);
+            await svc.Todos.CacheListAsync(new CalendarInfo { AccountId = cal.AccountId, RemoteUrl = "tasks", DisplayName = "Tasks" });
+            Assert.Equal("Tasks", Assert.Single(await svc.Todos.GetListsAsync(cal.AccountId)).DisplayName);
 
             cal.IsReadOnly = true;
             cal.IsMissingOnServer = true;

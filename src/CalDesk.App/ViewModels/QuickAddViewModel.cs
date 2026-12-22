@@ -36,6 +36,70 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private readonly AppSettings _settings;
     private readonly SyncRunner _sync;
     private CalendarEvent? _editing;
+    private TodoSession? _todoSession;
+    private bool _todoUnconfirmed;
+    internal bool TodoSaved { get; private set; }
+    private CancellationToken _todoCancellation;
+    private bool _discoveringTodos;
+    private bool _todoTargetInvalid;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    private bool _isTodo;
+    public bool IsEvent => !IsTodo;
+    public bool HasEventAdvanced => IsEvent && HasAdvanced;
+    [ObservableProperty] private DateTime? _todoDue;
+    [ObservableProperty] private IReadOnlyList<CalendarInfo> _todoLists = [];
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    private CalendarInfo? _selectedTodoList;
+    [ObservableProperty] private string? _todoHint;
+    [ObservableProperty] private bool _todoNeedsSettings;
+    public event Action? RequestSettings;
+
+    public async Task InitializeTodosAsync(TodoSession session, DateOnly? due, bool startAsTodo, CancellationToken ct)
+    {
+        _todoSession = session;
+        _todoCancellation = ct;
+        TodoDue = due?.ToDateTime(TimeOnly.MinValue);
+        IsTodo = startAsTodo;
+        await LoadTodosAsync(false);
+    }
+
+    [RelayCommand]
+    private Task RefreshTodosAsync() => LoadTodosAsync(true);
+
+    private async Task LoadTodosAsync(bool refresh)
+    {
+        if (_todoSession == null || _discoveringTodos) return;
+        _discoveringTodos = true;
+        try
+        {
+            if (refresh) await _todoSession.RefreshAsync(_todoCancellation);
+            var lists = await _todoSession.DiscoverAsync(_todoCancellation);
+            var previous = SelectedTodoList;
+            var target = _todoTargetInvalid && previous == null ? null : TodoPreferenceService.ResolveTarget(_settings, lists ?? [], previous);
+            if (previous != null && target == null) _todoTargetInvalid = true;
+            TodoLists = lists?.Where(IsWritable).ToList() ?? [];
+            SelectedTodoList = target;
+            TodoNeedsSettings = lists == null;
+            TodoHint = lists == null ? "没有账户，请在设置中添加账户" : TodoLists.Count == 0
+                ? "请在 calwidget 建立独立清单后刷新" : SelectedTodoList == null ? "请选择有效的写入清单" : null;
+        }
+        catch (OperationCanceledException) when (_todoCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { TodoNeedsSettings = false; TodoHint = TodoSession.ErrorMessage(ex); }
+        finally { _discoveringTodos = false; }
+    }
+
+    partial void OnSelectedTodoListChanged(CalendarInfo? value)
+    {
+        if (value != null && !_discoveringTodos) _todoTargetInvalid = false;
+    }
+
+    [RelayCommand] private void TodoToday() => TodoDue = DateTime.Today;
+    [RelayCommand] private void TodoTomorrow() => TodoDue = DateTime.Today.AddDays(1);
+    [RelayCommand] private void TodoNoDate() => TodoDue = null;
+    [RelayCommand] private void OpenTodoSettings() => RequestSettings?.Invoke();
 
     /// <summary>Once the user edits end date/time, stop auto-deriving end from start.</summary>
     private bool _endUserEdited;
@@ -94,8 +158,8 @@ public sealed partial class QuickAddViewModel : ObservableObject
         : AvailableCalendars.Count == 0 ? "没有可写日历，请在设置中检查日历"
         : null;
 
-    public bool CanSave => !IsBusy && _editing?.SyncStatus != SyncStatus.Conflict
-        && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false };
+    public bool CanSave => !IsBusy && (IsTodo ? !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
+        && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false });
     public bool CanDelete => !IsBusy && IsEditing && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
 
     [ObservableProperty]
@@ -110,7 +174,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     private CalendarInfo? _selectedCalendar;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AdvancedLabel))]
+    [NotifyPropertyChangedFor(nameof(AdvancedLabel), nameof(HasEventAdvanced))]
     private bool _hasAdvanced;
 
     [ObservableProperty]
@@ -363,8 +427,28 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         ClearValidation();
 
-        if (!CanSave || SelectedCalendar is not { } calendar)
+        if (!CanSave) return;
+        if (IsTodo)
+        {
+            if (string.IsNullOrWhiteSpace(Title)) { SetValidation("请输入标题"); return; }
+            if (_todoSession == null || SelectedTodoList == null) return;
+            IsBusy = true;
+            try
+            {
+                await _todoSession.CreateAsync(SelectedTodoList, Title, TodoDue is { } due ? DateOnly.FromDateTime(due) : null, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _todoUnconfirmed = !_todoSession.IsLocal;
+                SetValidation(TodoSession.ErrorMessage(ex));
+                return;
+            }
+            finally { IsBusy = false; }
+            TodoSaved = true;
+            RequestClose?.Invoke();
             return;
+        }
+        if (SelectedCalendar is not { } calendar) return;
 
         if (!TryParseReminderMinutes(out var reminder))
             return;

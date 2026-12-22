@@ -482,7 +482,7 @@ class StepWiringTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = Path(b3.__file__).read_text(encoding="utf-8")
-        cls.tray = _between(cls.source, "t_click = _click_tray_sync_now(drv)", 'record("托盘右键菜单 7 项逐项验证"')
+        cls.tray = _between(cls.source, "t_click = _click_tray_sync_now(drv)", 'record("托盘右键菜单 8 项逐项验证"')
         cls.reminder = _between(cls.source, "t_click_rem = _click_tray_sync_now(drv)", 'srv.delete_event("work", reminder_uid)')
 
     def test_both_steps_judge_the_click_by_the_one_reading(self) -> None:

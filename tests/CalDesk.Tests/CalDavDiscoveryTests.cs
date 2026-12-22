@@ -442,6 +442,11 @@ public sealed class CalDavDiscoveryTests
         Assert.True(readOnly.IsReadOnly);
         Assert.All(calendars.Where(c => c != readOnly), c => Assert.False(c.IsReadOnly));
         Assert.False((await client.RefreshCalendarAsync(readOnly)).IsReadOnly);
+
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principal/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/home/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, xml);
+        Assert.Equal(Origin + "tasks/", Assert.Single(await client.DiscoverTodoListsAsync()).RemoteUrl);
     }
 
     [Theory]
@@ -476,5 +481,78 @@ public sealed class CalDavDiscoveryTests
         var error = await Assert.ThrowsAsync<CalDavException>(() => client.DiscoverCalendarsAsync());
         Assert.Contains(message, error.Message);
         Assert.Equal(transient, error.IsTransient);
+    }
+
+    [Fact]
+    public async Task TodoRequestsIncludeUndatedTasksAndRequireConditionalWrites()
+    {
+        var handler = new ScriptedHandler();
+        await using var client = MakeClient(handler);
+        var list = new CalendarInfo { RemoteUrl = Origin + "tasks/" };
+        handler.Enqueue(req =>
+        {
+            Assert.Equal("*", Assert.Single(req.Headers.IfNoneMatch).Tag);
+            return new HttpResponseMessage(HttpStatusCode.Created) { Headers = { ETag = new("\"1\"") } };
+        });
+        var created = await client.CreateTodoAsync(list, "牛奶,面包;鸡蛋", new DateOnly(2027, 1, 9));
+        var body = handler.Requests.Single().Body!;
+        Assert.Contains("DUE;VALUE=DATE:20270109", body);
+        Assert.Contains("STATUS:NEEDS-ACTION", body);
+        Assert.Contains("DTSTAMP:", body);
+        Assert.Equal("牛奶,面包;鸡蛋", TodoItem.Parse(new(created.Href, created.ETag, body)).Title);
+        handler.Enqueue(HttpStatusCode.MultiStatus, $"""
+            <multistatus xmlns="DAV:"><response><href>{created.Href}</href><propstat><prop>
+            <getetag>"1"</getetag><calendar-data><![CDATA[{body}]]></calendar-data>
+            </prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>
+            """);
+        var task = Assert.Single(await client.QueryTodosAsync(list));
+        Assert.Contains("VTODO", handler.Requests[1].Body);
+        Assert.DoesNotContain("time-range", handler.Requests[1].Body);
+        handler.Enqueue(req =>
+        {
+            Assert.Equal("\"1\"", Assert.Single(req.Headers.IfMatch).Tag);
+            return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+        });
+        var error = await Assert.ThrowsAsync<CalDavException>(() => client.ToggleTodoAsync(list, task));
+        Assert.Equal(412, error.StatusCode);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
+    public void TodoCompletionPreservesUnknownPropertiesAndAlarm()
+    {
+        const string raw = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VTODO
+            UID:task
+            SEQUENCE:3
+            SUMMARY:买菜
+            X-APP:abc
+             def
+            STATUS:NEEDS-ACTION
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            DESCRIPTION:提醒
+            TRIGGER:-PT10M
+            END:VALARM
+            END:VTODO
+            END:VCALENDAR
+            """;
+        var resource = new RemoteEventEntry("/tasks/a.ics", "\"1\"", raw);
+        var done = TodoItem.Parse(resource).Toggle();
+        Assert.Contains("STATUS:COMPLETED", done);
+        Assert.Contains("PERCENT-COMPLETE:100", done);
+        Assert.Contains("COMPLETED:", done);
+        var reopened = TodoItem.Parse(resource with { ICalendarData = done }).Toggle();
+        Assert.Contains("SEQUENCE:5", reopened);
+        Assert.Contains("X-APP:abc\r\n def", reopened);
+        Assert.Contains("DESCRIPTION:提醒", reopened);
+        Assert.Contains("STATUS:NEEDS-ACTION", reopened);
+        Assert.DoesNotContain("COMPLETED:", reopened);
+        Assert.DoesNotContain("PERCENT-COMPLETE:", reopened);
+        Assert.False(TodoItem.Parse(resource with { ETag = null }).CanToggle);
+        Assert.False(TodoItem.Parse(resource with { ICalendarData = raw.Replace("UID:task", "UID:vtodo-arch-123") }).CanToggle);
+        Assert.False(TodoItem.Parse(resource with { ICalendarData = raw.Replace("SEQUENCE:3", "RRULE:FREQ=DAILY") }).CanToggle);
     }
 }

@@ -13,11 +13,31 @@ namespace CalDesk.App.Services;
 internal sealed record TrayCommands(
     Action ToggleVisibility,
     Action NewEvent,
+    Action NewTodo,
     Action Sync,
     Action ResolveConflicts,
     Action Settings,
     Action About,
     Action Exit);
+
+internal static class TrayMenuItems
+{
+    internal sealed record Item(string Label, Action Command, bool Restore = false);
+
+    internal static Item?[] Create(TrayCommands commands) =>
+    [
+        new("显示／隐藏日历", commands.ToggleVisibility, true),
+        new("新建事项", commands.NewEvent),
+        new("新建待办", commands.NewTodo),
+        null,
+        new("立即同步", commands.Sync, true),
+        new("同步状态与冲突", commands.ResolveConflicts),
+        new("设置", commands.Settings),
+        new("关于", commands.About),
+        null,
+        new("退出", commands.Exit),
+    ];
+}
 
 /// <summary>
 /// Runs one native tray session at a time for calendar actions and reminder balloons. A worker
@@ -229,18 +249,13 @@ internal sealed partial class TrayController : IDisposable
             var menu = new PopupMenu();
             // No selection (Esc or an outside click) also relinquishes the invisible owner.
             (Action? Command, bool Restore) selection = (null, true);
-            void Add(string label, Action command, bool restore = false) =>
-                menu.Items.Add(new PopupMenuItem(label, (_, _) => selection = (command, restore)));
-
-            Add("显示／隐藏日历", commands.ToggleVisibility, restore: true);
-            Add("新建事项", commands.NewEvent);
-            menu.Items.Add(new PopupMenuSeparator());
-            Add("立即同步", commands.Sync, restore: true);
-            Add("同步状态与冲突", commands.ResolveConflicts);
-            Add("设置", commands.Settings);
-            Add("关于", commands.About);
-            menu.Items.Add(new PopupMenuSeparator());
-            Add("退出", commands.Exit);
+            foreach (var item in TrayMenuItems.Create(commands))
+            {
+                if (item is null)
+                    menu.Items.Add(new PopupMenuSeparator());
+                else
+                    menu.Items.Add(new PopupMenuItem(item.Label, (_, _) => selection = (item.Command, item.Restore)));
+            }
             if (!Win32.GetCursorPos(out var point))
             {
                 StartupLog.Log($"Tray: GetCursorPos failed (error {Marshal.GetLastWin32Error()})");

@@ -12,7 +12,7 @@
   4. 拖拽区域（TitleStrip / HeaderBand 可拖，``今天`` 按钮不可拖）、锁定位置（TitleStrip 与灰带拖均不动 + 两处悬停提示 ``位置已锁定``，缩放/导航仍可用）、
      周窗与月窗各自独立的缩放尺寸/位置跨 周↔月 与重启持久
   5. 主题（浅色 / 深色 / 跟随系统）像素亮度验证、字号（小（S） / 中（M） / 大（L））月视图布局度量（含底部详情高度）
-  6. 托盘单图标、单击不翻转/双击翻转一次、右键 7 项菜单逐项验证、隐藏窗口下的提醒（周/月均隐藏时只触发一次）、
+  6. 托盘单图标、单击不翻转/双击翻转一次、右键 8 项菜单逐项验证、隐藏窗口下的提醒（周/月均隐藏时只触发一次）、
      Explorer 重启恢复（单图标 + 菜单可用）、干净退出（托盘退出 / 启动后快速退出，零孤儿进程）
   7. 开机启动 Run 键引号、运行期 ``tzutil`` 切换 Tokyo + F5 刷新不崩溃、日期变化（切换到日期不同的时区模拟跨午夜/改时间）后
      ``今天`` 更新且历史周浏览位置保持、时区还原
@@ -95,7 +95,7 @@ LOCKED_HINT = "位置已锁定，可在设置中取消"
 MODE_NORMAL, MODE_DESKTOP, MODE_TOPMOST = "正常窗口", "固定到桌面底层", "始终置顶"
 THEME_FOLLOW, THEME_LIGHT, THEME_DARK = "跟随系统", "浅色", "深色"
 FONT_SMALL, FONT_MEDIUM, FONT_LARGE = "小（S）", "中（M）", "大（L）"
-TRAY_MENU_ITEMS = ["显示／隐藏日历", "新建事项", "立即同步", "同步状态与冲突", "设置", "关于", "退出"]
+TRAY_MENU_ITEMS = ["显示／隐藏日历", "新建事项", "新建待办", "立即同步", "同步状态与冲突", "设置", "关于", "退出"]
 RUN_KEY_QUERY = (
     "(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' "
     "-Name 'CalDesk' -ErrorAction SilentlyContinue).'CalDesk'"
@@ -3620,6 +3620,16 @@ def _close_tray_menu(drv: CalDeskVmDriver) -> dict:
     raise ScenarioFailure("tray context menu did not close after Esc")
 
 
+def _verify_tray_quick_add(drv: CalDeskVmDriver, item: str, field: str) -> dict:
+    drv.click_tray_menu(item)
+    win = drv.wait_exact_window_open(QUICKADD_TITLE, timeout=12)
+    matches = drv.uia(title=QUICKADD_TITLE, exact_title=True, hwnd=int(win["Hwnd"]), name=field, exact=True)
+    _check(any(it.get("rect") and not it.get("isOffscreen") for it in matches),
+           f"{item} opened without visible {field} field")
+    _close_dialog(drv, QUICKADD_TITLE)
+    return {"opened": True, "hwnd": win.get("Hwnd"), "modeField": field, "closed": True}
+
+
 def _assert_tray_menu(drv: CalDeskVmDriver) -> list[str]:
     texts = _tray_menu_texts(drv)
     normalized = [t.replace("/", "／").replace(" ", "") for t in texts]
@@ -5674,11 +5684,13 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         new_sync_log = new_sync_log[len(log_before_sync):] if new_sync_log.startswith(log_before_sync) else new_sync_log
         sync_errors = [l for l in new_sync_log.splitlines() if SYNC_FAILED_LOG.search(l)]
         _check(not sync_errors, f"立即同步 logged errors: {sync_errors[:3]}")
-        for item, title in (("同步状态与冲突", SYNCSTATUS_TITLE), ("设置", SETTINGS_TITLE), ("关于", ABOUT_TITLE), ("新建事项", QUICKADD_TITLE)):
+        for item, title in (("同步状态与冲突", SYNCSTATUS_TITLE), ("设置", SETTINGS_TITLE), ("关于", ABOUT_TITLE)):
             drv.click_tray_menu(item)
             win = drv.wait_window_open(title, timeout=12)
             _close_dialog(drv, title)
             menu_check[item] = {"opened": True, "hwnd": win.get("Hwnd"), "closed": True}
+        for item, field in (("新建事项", "开始日期"), ("新建待办", "截止日期")):
+            menu_check[item] = _verify_tray_quick_add(drv, item, field)
         vis0 = _cal_visible(drv)
         drv.click_tray_menu("显示／隐藏日历")
         time.sleep(0.8)
@@ -5690,7 +5702,7 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         _check(_cal_visible(drv)["week"], "Week window not visible after restoring via 显示／隐藏日历")
         menu_check["显示／隐藏日历"] = {"from": vis0, "to": vis1}
         menu_check["退出"] = {"note": "verified in the clean-exit step"}
-        record("托盘右键菜单 7 项逐项验证", "PASS", f"菜单项 {menu_texts}；显示/新建/同步/状态/设置/关于 已验证，退出见干净退出步骤", **menu_check)
+        record("托盘右键菜单 8 项逐项验证", "PASS", f"菜单项 {menu_texts}；显示/新建事项/新建待办/同步/状态/设置/关于 已验证，退出见干净退出步骤", **menu_check)
 
         # 隐藏窗口下的提醒（只触发一次）
         for _ in range(3):

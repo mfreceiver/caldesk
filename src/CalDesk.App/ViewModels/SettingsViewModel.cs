@@ -26,6 +26,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Func<string, string, bool> _confirm;
     private readonly HashSet<Guid> _removedCalendars = [];
     private readonly HashSet<string> _removedUrls = new(StringComparer.Ordinal);
+    private Guid? _todoAccountId;
+    private string? _originalTodoDefault;
     private bool _initialized;
     private ConnectionForm? _testedConnection;
     private IReadOnlyList<CalendarInfo>? _discoveredCalendars;
@@ -54,6 +56,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private bool _acceptInsecureTls;
     [ObservableProperty] private string _syncIntervalText = "5";
+
+    [ObservableProperty] private bool _showTodosOnCalendar = true;
+    [ObservableProperty] private TodoListRow? _defaultTodoList;
+    public ObservableCollection<TodoListRow> TodoListRows { get; } = new();
+    public ObservableCollection<TodoListRow> TodoDefaultOptions { get; } = new();
 
     // ---- desktop window ----
     [ObservableProperty]
@@ -112,6 +119,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         var account = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
+        _todoAccountId = account?.Id;
+        if (account != null)
+        {
+            var preference = TodoPreferenceService.ForAccount(_settings, account.Id);
+            ShowTodosOnCalendar = preference.ShowOnCalendar;
+            _originalTodoDefault = preference.DefaultList;
+            TodoDefaultOptions.Add(new TodoListRow(null, "不指定", false));
+            foreach (var list in await _store.Todos.GetListsAsync(account.Id, CancellationToken.None))
+            {
+                var row = new TodoListRow(list.RemoteUrl, list.DisplayName, preference.VisibleLists == null || preference.VisibleLists.Contains(list.RemoteUrl, StringComparer.Ordinal));
+                TodoListRows.Add(row);
+                if (IsWritable(list)) TodoDefaultOptions.Add(row);
+            }
+            if (_originalTodoDefault != null && !TodoDefaultOptions.Any(x => x.Url == _originalTodoDefault))
+                TodoDefaultOptions.Add(new TodoListRow(_originalTodoDefault, "原默认清单不可用（请改选）", false));
+            DefaultTodoList = TodoDefaultOptions.First(x => x.Url == _originalTodoDefault);
+        }
         ServerUrl = account?.ServerUrl ?? string.Empty;
         Username = account?.Username ?? string.Empty;
         // Never preload the secret into the form (security). Only surface whether one is stored.
@@ -177,6 +201,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         return account;
     }
 
+    private static void ValidateAccountIdentity(Account? saved, ConnectionForm form)
+    {
+        if (saved is not null && (saved.ServerUrl != form.Url || saved.Username != form.Username))
+            throw new InvalidOperationException("不能直接更换服务器或用户名：本机日程、待办和未上传改动属于原账户，请保留原账户信息。密码可以单独更新。");
+    }
+
     [RelayCommand(CanExecute = nameof(CanEdit))]
     private async Task TestConnectionAsync()
     {
@@ -187,8 +217,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             var form = CurrentConnection;
             ValidateConnection(form);
             var saved = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
+            var differentIdentity = saved is not null && (saved.ServerUrl != form.Url || saved.Username != form.Username);
+            if (differentIdentity && form.Password.Length == 0)
+                throw new InvalidOperationException("测试新账户请输入新密码。");
+            if (differentIdentity && _factory is not CalDavClientFactory)
+                throw new InvalidOperationException("无法使用此客户端安全测试新账户。");
             _testedConnection = null;
-            _discoveredCalendars = await DiscoverAsync(BuildAccount(saved, form), form);
+            _discoveredCalendars = await DiscoverAsync(BuildAccount(differentIdentity ? null : saved, form), form);
             _testedConnection = form;
             StatusText = $"连接成功，发现 {_discoveredCalendars.Count} 个日历。保存后更新日历列表。";
         }
@@ -216,8 +251,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             var syncAfterSave = false;
             await _sync.ApplyConfigurationAsync(async () =>
             {
-                var (account, accountChanged, discovered) = await ResolveAccountAndCalendarsAsync(form);
-                await PersistAccountAndCalendarsAsync(account, accountChanged, discovered, form.Password);
+                var (account, accountChanged, discovered, replacedId) = await ResolveAccountAndCalendarsAsync(form);
+                await PersistAccountAndCalendarsAsync(account, accountChanged, discovered, form.Password, replacedId);
                 await ApplySavedSettingsAsync(interval, duration, reminder, form);
                 syncAfterSave = accountChanged || discovered is not null;
             });
@@ -239,32 +274,54 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private async Task<(Account? Account, bool AccountChanged, IReadOnlyList<CalendarInfo>? Discovered)>
+    private async Task<(Account? Account, bool AccountChanged, IReadOnlyList<CalendarInfo>? Discovered, Guid? ReplacedId)>
         ResolveAccountAndCalendarsAsync(ConnectionForm form)
     {
         var saved = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
+        var replacing = saved is not null && (saved.ServerUrl != form.Url || saved.Username != form.Username);
+        if (replacing)
+        {
+            if (!await IsAccountEmptyAsync(saved!.Id))
+                ValidateAccountIdentity(saved, form);
+            if (form.Password.Length == 0)
+                throw new InvalidOperationException("更换账户请输入新密码。");
+            if (_factory is not CalDavClientFactory)
+                throw new InvalidOperationException("无法使用此客户端安全测试新账户。");
+        }
         var hasConnection = saved is not null || form.Url.Length > 0 || form.Username.Length > 0 || form.Password.Length > 0;
         var accountChanged = hasConnection && (saved is null || saved.ServerUrl != form.Url
             || saved.Username != form.Username || form.Password.Length > 0
             || _settings.AcceptInsecureTls != form.AcceptInsecureTls);
-        var account = hasConnection ? BuildAccount(saved, form) : null;
+        var account = hasConnection ? BuildAccount(replacing ? null : saved, form) : null;
         if (account is null)
-            return (null, false, null);
+            return (null, false, null, null);
 
         ValidateConnection(form);
-        IReadOnlyList<CalendarInfo>? discovered = form == _testedConnection
+        IReadOnlyList<CalendarInfo>? discovered = !replacing && form == _testedConnection
             ? _discoveredCalendars
             : accountChanged ? await DiscoverAsync(account, form) : null;
-        return (account, accountChanged, discovered);
+        return (account, accountChanged, discovered, replacing ? saved!.Id : null);
     }
+
+    private async Task<bool> IsAccountEmptyAsync(Guid id) =>
+        !(await _store.Calendars.GetAllAsync()).Any(c => c.AccountId == id)
+        && (await _store.Todos.GetListsAsync(id, CancellationToken.None)).Count == 0;
 
     private Task PersistAccountAndCalendarsAsync(
         Account? account,
         bool accountChanged,
         IReadOnlyList<CalendarInfo>? discovered,
-        string password) =>
+        string password,
+        Guid? replacedId) =>
         _store.RunInTransactionAsync(async () =>
         {
+            if (replacedId is { } oldId)
+            {
+                var current = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
+                if (current?.Id != oldId || !await IsAccountEmptyAsync(oldId))
+                    throw new InvalidOperationException("原账户已发生变化，请重新打开设置后重试。");
+                await _store.Accounts.DeleteAsync(oldId);
+            }
             if (account is not null && accountChanged)
                 await _store.Accounts.UpsertAsync(account);
             foreach (var id in _removedCalendars)
@@ -295,6 +352,19 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.DefaultReminderMinutes = reminder;
         _settings.DefaultCalendarId = available.FirstOrDefault(c => c.Id == SelectedCalendar?.Id)?.Id
             ?? available.FirstOrDefault()?.Id;
+        if (_todoAccountId is { } todoAccount)
+        {
+            var old = TodoPreferenceService.ForAccount(_settings, todoAccount);
+            var known = TodoListRows.Select(x => x.Url!).ToHashSet(StringComparer.Ordinal);
+            var visible = old.VisibleLists?.Where(x => !known.Contains(x)).ToList() ?? [];
+            visible.AddRange(TodoListRows.Where(x => x.IsVisible).Select(x => x.Url!));
+            _settings.TodoPreferences[todoAccount] = new TodoPreferences
+            {
+                DefaultList = DefaultTodoList?.Url,
+                ShowOnCalendar = ShowTodosOnCalendar,
+                VisibleLists = old.VisibleLists is null && TodoListRows.All(x => x.IsVisible) ? null : visible,
+            };
+        }
         _settings.AcceptInsecureTls = form.AcceptInsecureTls;
         _settings.SyncIntervalMinutes = interval;
         _settingsService.SaveOrThrow(_settings);
@@ -431,6 +501,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// properties. <see cref="ToCalendarInfo"/> produces an updated snapshot for upsert;
     /// the caller passes the existing stored row so server-side fields (RemoteUrl, SyncToken,
     /// etc.) are preserved.</summary>
+    public sealed partial class TodoListRow(string? url, string name, bool visible) : ObservableObject
+    {
+        public string? Url { get; } = url;
+        public string Name { get; } = name;
+        [ObservableProperty] private bool _isVisible = visible;
+    }
+
     public sealed partial class CalendarRow : ObservableObject
     {
         private readonly CalendarInfo _source;

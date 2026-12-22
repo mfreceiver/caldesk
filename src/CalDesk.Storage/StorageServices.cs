@@ -19,6 +19,7 @@ public sealed class StorageServices : ITransactionRunner
         Events = new EventRepository(database);
         SyncState = new SyncStateRepository(database);
         SyncOperations = new SyncOperationRepository(database);
+        Todos = new TodoStore(database);
     }
 
     public CalDeskDatabase Database { get; }
@@ -28,6 +29,7 @@ public sealed class StorageServices : ITransactionRunner
     public IEventRepository Events { get; }
     public ISyncStateRepository SyncState { get; }
     public ISyncOperationRepository SyncOperations { get; }
+    public ITodoStore Todos { get; }
 
     /// <summary>Runs <paramref name="work"/> inside a single SQLite transaction; repository
     /// calls made inside it automatically enlist on the shared connection.</summary>

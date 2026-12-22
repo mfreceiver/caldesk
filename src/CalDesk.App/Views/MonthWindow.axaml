@@ -2,6 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="CalDesk.App.Views.MonthWindow"
         xmlns:vm="using:CalDesk.App.ViewModels"
+        xmlns:conv="using:CalDesk.App.Converters"
+        xmlns:services="using:CalDesk.App.Services"
         xmlns:core="using:CalDesk.Core.Models"
         xmlns:sys="using:System"
         xmlns:ac="using:Avalonia.Data.Converters"
@@ -17,6 +19,7 @@
         <KeyBinding Gesture="Ctrl+Right" Command="{Binding NextMonthCommand}" />
     </Window.KeyBindings>
     <Window.Resources>
+        <conv:TodoDayConverter x:Key="TodoDayConverter" />
         <!-- Sync badge of a detail row (see WeekWindow for the pattern; typed for this window). -->
         <DataTemplate x:Key="MonthEventSyncBadge" x:DataType="core:OccurrenceItem">
             <Panel VerticalAlignment="Center">
@@ -198,6 +201,11 @@
                                                         </Style>
                                                     </TextBlock.Styles>
                                                 </TextBlock>
+                                                <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" IsHitTestVisible="False" x:DataType="conv:TodoDayDisplay">
+                                                    <StackPanel.DataContext><MultiBinding Converter="{StaticResource TodoDayConverter}"><Binding Path="$parent[Border].((core:MonthDay)DataContext).Date" /><Binding Path="$parent[Window].((vm:MonthViewModel)DataContext).TodoProjection" /></MultiBinding></StackPanel.DataContext>
+                                                    <TextBlock Text="□" IsVisible="{Binding HasItems}" FontSize="{DynamicResource FontSmall}" />
+                                                    <TextBlock Text="{Binding Count}" Classes.hasitems="{Binding HasItems}" FontSize="{DynamicResource FontSmall}" Classes.wide="{Binding $parent[Window].Bounds.Width, Converter={StaticResource MinimumWidth}, ConverterParameter=500}"><TextBlock.Styles><Style Selector="TextBlock"><Setter Property="IsVisible" Value="False" /></Style><Style Selector="TextBlock.wide.hasitems"><Setter Property="IsVisible" Value="True" /></Style></TextBlock.Styles></TextBlock>
+                                                </StackPanel>
                                                 <ItemsControl Grid.Row="1" ItemsSource="{Binding Preview}" ClipToBounds="True">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="core:MonthOccurrence">
@@ -311,18 +319,33 @@
                                               IsVisible="{Binding $parent[Window].Bounds.Width, Converter={StaticResource MinimumWidth}, ConverterParameter=500}" />
                             </UniformGrid>
 
+                            <TextBlock Text="待办" FontWeight="SemiBold" IsVisible="{Binding HasSelectedTodos}" />
+                            <ItemsControl ItemsSource="{Binding SelectedTodos}">
+                                <ItemsControl.DataTemplates>
+                                    <DataTemplate DataType="services:TodoCalendarItem" x:DataType="services:TodoCalendarItem">
+                                        <Button Theme="{StaticResource RowButton}"
+                                                Command="{Binding $parent[Window].((vm:MonthViewModel)DataContext).OpenTodoCommand}"
+                                                CommandParameter="{Binding}" ToolTip.Tip="{Binding Title}"
+                                                AutomationProperties.Name="{Binding Title}">
+                                            <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding Title, StringFormat='□ {0}'}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="1" Text="{Binding Progress}" /></Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.DataTemplates>
+                            </ItemsControl>
+
                             <!-- in-month empty-day hint -->
                             <TextBlock Text="该日无事项" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" Margin="2,2,0,0"
-                                       IsVisible="{Binding SelectedDay.IsEmpty}" />
+                                       IsVisible="{Binding IsSelectedDayEmpty}" />
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- status + resize grip (今天 lives in the header) -->
-                <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
+                <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,Auto,Auto">
                     <ContentControl Content="{Binding Sync}" ContentTemplate="{StaticResource SyncStatusButton}" />
                     <!-- Bottom-right grip for the borderless resizable window. -->
-                    <Border Grid.Column="1" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
+                    <Button Grid.Column="1" Content="{Binding TodoFooterLabel}" Theme="{StaticResource GhostButton}" Click="OnTodos" />
+                    <Border Grid.Column="2" Name="ResizeGrip" Width="14" Height="14" Margin="4,0,0,0" Opacity="0.45"
                             Cursor="BottomRightCorner" VerticalAlignment="Bottom" Background="Transparent"
                             PointerPressed="OnResizeGrip" ToolTip.Tip="拖动调整大小">
                         <Path Data="M 2,12 L 12,2 M 7,12 L 12,7" Stroke="{DynamicResource MutedForegroundBrush}" StrokeThickness="1" />

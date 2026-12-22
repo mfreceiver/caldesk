@@ -141,4 +141,16 @@ public partial class MonthWindow : Window, ICalendarWindow
     /// <summary>A font-size key as the window resolves it (the active S/M/L dictionary).</summary>
     private double FontSizeResource(string key) =>
         this.TryFindResource(key, ActualThemeVariant, out var value) && value is double size ? size : 13;
+
+    protected override void OnKeyDown(Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key == Avalonia.Input.Key.T && e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift))
+        {
+            (Application.Current as App)?.OpenNewTodo();
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    private void OnTodos(object? sender, RoutedEventArgs e) => (Application.Current as App)?.OpenTodos();
 }

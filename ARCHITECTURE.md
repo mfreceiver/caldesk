@@ -7,7 +7,7 @@
 | 模块 | 路径 | 职责边界 |
 |---|---|---|
 | **CalDesk.Core** | `src/CalDesk.Core/` | 领域模型、仓储/客户端契约接口、`EventService`、`CalendarViewService`、日期/时间输入与 `RecurrencePattern`。**零外部 NuGet 依赖、零 IO/UI。** |
-| **CalDesk.Storage** | `src/CalDesk.Storage/` | SQLite WAL/FK 数据库初始化、版本迁移与 4 个仓储实现 + 事务运行器（`StorageServices`）。 |
+| **CalDesk.Storage** | `src/CalDesk.Storage/` | SQLite WAL/FK 数据库初始化、版本迁移与日程、待办等仓储实现 + 事务运行器（`StorageServices`）。 |
 | **CalDesk.CalDav** | `src/CalDesk.CalDav/` | HTTP/WebDAV 客户端（`CalDavClient`/`CalDavClientFactory`）、iCalendar 映射（`IcalMapper`）、重复展开与缓存、`SyncEngine` 同步引擎。 |
 | **CalDesk.App** | `src/CalDesk.App/` | Avalonia 12 桌面外壳：启动装配、ViewModels、Views、托盘/提醒/日变服务、Win32 适配与窗口几何协调器。 |
 | **CalDesk.Tests** | `tests/CalDesk.Tests/` | `Core`/`Storage`/`CalDav` 离线单测（含真 SQLite 与本地回环 HTTP）+ env 触发的真机集成测试。 |
@@ -46,3 +46,18 @@ CalDesk.Core    ──▶ （无任何项目或外部包依赖）
 - **新增日程字段**：`Core/Models/CalendarEvent.cs` → `Storage/CalDeskDatabase.cs`（schema 迁移）& `EventRepository.cs` → `CalDav/Calendar/IcalMapper.cs` → `App/ViewModels/QuickAddViewModel.cs` & `QuickAddWindow.axaml`。
 - **调整周/月窗口外观或拖动**：统一修改 `App/Windowing/CalendarGadgetChrome.cs`（两窗共用）与 `WindowBoundsGuard.cs` / `WindowDrag.cs`。
 - **调整托盘菜单或前台交接**：涉及 `App/Services/TrayController.cs`（菜单与 `TrayMenuDispatch` 锁串行）、`App/Windowing/Win32.TrayForeground.cs`（`TrayForegroundHistory` 前台观察与 `RestoreTrayForeground`）与 `App/Windowing/Win32.cs`（Z 序降级 `YieldForeground` 与纯函数 `IsYieldCandidate`）；涉及桌面模式重应用或对话框／消息框置顶时还涉及 `App/Windowing/GadgetWindow.cs`、`App/Windowing/CalendarWindowCoordinator.cs` 与 `App/App.Dialogs.cs`（对应单测见 `tests/CalDesk.App.Tests/TrayMenuDispatchTests.cs`、`CalendarWindowCoordinatorTests.cs`、`DialogBoundsTests.cs`）。
+
+## 5. 本地优先待办
+
+- 快速新增和待办窗口通过 App 的 `TodoSession` 使用 Core 的 `ITodoStore` 契约。Storage 的 `TodoStore` 在同一事务内更新 `todo_resources` 和 `todo_outbox`。资源键由账户、清单 URL 和 href 组成。新建时生成一次 UID 和 href，后续重试沿用原值。
+- App 通过 `TodoSyncEngine` 发现明确声明仅支持 VTODO 的集合。按清单独立上传，随后用无时间范围的 REPORT 合并完整快照，覆盖无截止日期任务。失败的查询保留缓存。日程的游标、提醒、重复展开和冲突队列继续只处理 VEVENT。
+- 创建使用 If-None-Match，编辑使用强 ETag。上传确认只清除对应修订的队列项。推送期间再次编辑的记录保留待上传状态。远端修改或删除与本地草稿冲突时保存两版，暂停该资源的推送。
+- CalDav 的 `TodoItem` 更新原始 iCalendar 文本，`TodoChecklist` 解析 DESCRIPTION 中的步骤。重复任务、归档及已取消任务只读。App 将账户缓存投影为周月视图共用的 `TodoCalendarSnapshot`，翻页只查询内存中的日期分组。
+
+### 待办同步边界
+
+`TodoRefreshCoordinator` 分别协调本地快照发布和网络同步。网络请求尚未结束时，本地写入仍可更新界面，连续写入合并触发后续同步。按日查看使用本地日期分组，带时区的截止时间转换到当前时区。步骤和任务使用同一个修订号。
+
+数据库 v5 为清单保存缺失标志，在队列中保留上传中的正文与修订，并通过删除触发器记录已删除资源的最后修订。冲突选择在同一事务中核对用户看过的本地修订、远端内容和 ETag。只有成功枚举的目录才参与缺失判定，只有完整的任务 REPORT 才可据缺席删除干净缓存。
+
+周月入口打开详情前还要核对 UID，防止旧入口指向复用同一 href 的其他任务。同步在处理待确认的上传之前验证整个 REPORT 的资源地址唯一。待办资源读写和清单查询固定在指定目标，发现清单时单独验证目录覆盖范围。

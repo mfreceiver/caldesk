@@ -16,6 +16,7 @@ namespace CalDesk.App;
 /// status window and the about box, with their owners and the native confirmations.</summary>
 public partial class App
 {
+    partial void NotifyTodoChanged();
     private bool _settingsOpen;
     private Window? _settingsWindow;
     private SyncStatusWindow? _syncStatusWindow;
@@ -33,13 +34,33 @@ public partial class App
     private SyncRunner Sync => Started(_sync, nameof(_sync));
     private CalendarWindowCoordinator Windows => Started(_windows, nameof(_windows));
 
+    internal void OpenTodos() => OpenTodosCore(null);
+
+    private void OpenTodos(DateOnly date) => OpenTodosCore(date);
+
+    private readonly HashSet<TodoWindow> _todoWindows = [];
+
+    private void OpenTodosCore(DateOnly? date)
+    {
+        TodoWindow? window = null;
+        var session = new TodoSession(Store.Todos, async ct => (await Store.Accounts.GetAllAsync(ct)).FirstOrDefault(),
+            () => { if (window?.IsDiscovering != true) NotifyTodoChanged(); });
+        window = new TodoWindow(session, ct => RefreshTodosAsync(ct), date, Settings.Current);
+        _todoWindows.Add(window);
+        window.Closed += (_, _) => _todoWindows.Remove(window);
+        _ = StartupLog.ObserveAsync(ShowDialogAsync(window), "Opening tasks");
+        NotifyTodoChanged();
+    }
+
     private void OpenNewEvent(DateOnly? date) =>
         _ = StartupLog.ObserveAsync(OpenQuickAddAsync(date, null), "Opening new event");
 
     private void OpenEventEditor(Guid id) =>
         _ = StartupLog.ObserveAsync(OpenQuickAddAsync(null, id), "Opening event editor");
 
-    private async Task OpenQuickAddAsync(DateOnly? date, Guid? editId)
+    internal void OpenNewTodo() => _ = StartupLog.ObserveAsync(OpenQuickAddAsync(null, null, true), "Opening new task");
+
+    private async Task OpenQuickAddAsync(DateOnly? date, Guid? editId, bool todo = false)
     {
         var calendars = await Store.Calendars.GetAllAsync();
         var settings = Settings.Current;
@@ -49,6 +70,7 @@ public partial class App
             return; // decided before a window exists, so no owned window is left behind
 
         var win = new QuickAddWindow();
+        win.ConfirmDiscardTodo = () => ConfirmDeletion(win, "放弃尚未保存的待办？", "放弃待办");
         var vm = new QuickAddViewModel(Events, settings, Sync, calendars.ToList(),
             message => ConfirmDeletion(win, message, "删除事项"));
         if (existing is not null)
@@ -58,7 +80,13 @@ public partial class App
 
         win.DataContext = vm;
         vm.RequestClose += win.Close;
+        vm.RequestSettings += () => _ = StartupLog.ObserveAsync(OpenSettingsAsync(), "Opening settings");
+        await using var session = new TodoSession(Store.Todos, async ct => (await Store.Accounts.GetAllAsync(ct)).FirstOrDefault(), () => NotifyTodoChanged(), ct => RefreshTodosAsync(ct));
+        using var discoveryCancellation = new CancellationTokenSource();
+        var discovery = existing == null ? vm.InitializeTodosAsync(session, date, todo, discoveryCancellation.Token) : Task.CompletedTask;
         await ShowDialogAsync(win);
+        await discoveryCancellation.CancelAsync();
+        await discovery;
         await Windows.RefreshAsync();
     }
 
@@ -220,6 +248,7 @@ public partial class App
 
             await ShowDialogAsync(win);
             _windows?.ApplySettings();
+            NotifyTodoChanged();
         }
         finally
         {

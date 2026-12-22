@@ -47,14 +47,31 @@ public sealed record Multistatus(IReadOnlyList<DavResponse> Responses, string? S
 
 public static class MultistatusReader
 {
-    public static Multistatus Read(string xml)
+    public static Multistatus Read(string xml, bool strict = false)
     {
         if (string.IsNullOrWhiteSpace(xml))
         {
+            if (strict) throw new FormatException("Empty DAV multistatus.");
             return new Multistatus(Array.Empty<DavResponse>(), null);
         }
 
         var doc = XDocument.Parse(xml);
+        if (strict)
+        {
+            XNamespace dav = "DAV:";
+            if (doc.Root?.Name != dav + "multistatus") throw new FormatException("Invalid DAV multistatus root.");
+            foreach (var element in doc.Root.Elements())
+            {
+                if (element.Name == dav + "responsedescription" || element.Name == dav + "sync-token") continue;
+                if (element.Name != dav + "response") throw new FormatException("Incomplete DAV multistatus.");
+                var propstats = element.Elements(dav + "propstat").ToArray();
+                if (element.Elements(dav + "href").Count() != 1 || propstats.Length == 0 ||
+                    propstats.Any(p => p.Elements(dav + "prop").Count() != 1 ||
+                        p.Elements(dav + "status").Count() != 1 ||
+                        DavResponse.ParseStatusCode(p.Element(dav + "status")?.Value) is not (>= 200 and < 300)))
+                    throw new FormatException("Incomplete DAV response.");
+            }
+        }
         var responses = new List<DavResponse>();
 
         foreach (var resp in Children(doc.Root, "response"))
@@ -112,12 +129,19 @@ public static class MultistatusReader
     public static bool IsAddressbook(DavResponse r) =>
         r.Props.TryGetValue("resourcetype", out var rt) && rt.Split(' ').Contains("addressbook");
 
-    /// <summary>True when the resource can contain VEVENTs. Servers may omit the
-    /// supported-component property, in which case the calendar remains eligible.</summary>
-    public static bool IsEventCalendar(DavResponse response) =>
+    /// <summary>True for ordinary calendar collections. Exclude scheduling and
+    /// address book resources from both discovery paths.</summary>
+    private static bool IsUserCalendar(DavResponse response) =>
         !response.IsFailure && IsCalendar(response) && !IsAddressbook(response)
         && !response.Props["resourcetype"].Split(' ').Any(t => t is
-            "schedule" or "schedule-inbox" or "schedule-outbox" or "scheduling" or "scheduling-outbox")
+            "schedule" or "schedule-inbox" or "schedule-outbox" or "scheduling" or "scheduling-outbox");
+
+    public static bool IsTodoList(DavResponse response) =>
+        IsUserCalendar(response) && string.Equals(response.Props.GetValueOrDefault("supported-calendar-component-set"),
+            "VTODO", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsEventCalendar(DavResponse response) =>
+        IsUserCalendar(response)
         && (!response.Props.TryGetValue("supported-calendar-component-set", out var supported)
             || supported.Split(' ').Contains("VEVENT", StringComparer.OrdinalIgnoreCase));
 

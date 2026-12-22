@@ -12,7 +12,7 @@ using CalDesk.Core.Services;
 namespace CalDesk.CalDav;
 
 /// <summary>CalDAV client over HTTP/WebDAV (RFC 4791 subset) for a single account.</summary>
-public sealed class CalDavClient : ICalDavClient
+public sealed partial class CalDavClient : ICalDavClient
 {
     private const int MaxRedirects = 5;
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
@@ -31,7 +31,10 @@ public sealed class CalDavClient : ICalDavClient
         _log = log;
     }
 
-    public async Task<IReadOnlyList<CalendarInfo>> DiscoverCalendarsAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<CalendarInfo>> DiscoverCalendarsAsync(CancellationToken ct = default) =>
+        DiscoverAsync(MultistatusReader.IsEventCalendar, ct);
+
+    private async Task<IReadOnlyList<CalendarInfo>> DiscoverAsync(Func<DavResponse, bool> accepts, CancellationToken ct)
     {
         // Discovery-capable servers expose a principal and home set. Also accept an
         // explicitly configured home or calendar URL when discovery is unavailable.
@@ -45,7 +48,7 @@ public sealed class CalDavClient : ICalDavClient
                     var home = await PropfindSingleValueAsync(principal, RequestBodies.HomeSet, "calendar-home-set", 0, ct).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(home))
                     {
-                        var calendars = await EnumerateCalendarsAsync(home, ct).ConfigureAwait(false);
+                        var calendars = await EnumerateCalendarsAsync(home, accepts, ct).ConfigureAwait(false);
                         if (calendars.Count > 0)
                         {
                             return calendars;
@@ -62,7 +65,7 @@ public sealed class CalDavClient : ICalDavClient
         var configuredPath = ToPath(Account.ServerUrl);
         try
         {
-            var calendars = await EnumerateCalendarsAsync(configuredPath, ct).ConfigureAwait(false);
+            var calendars = await EnumerateCalendarsAsync(configuredPath, accepts, ct).ConfigureAwait(false);
             if (calendars.Count > 0)
             {
                 return calendars;
@@ -73,7 +76,7 @@ public sealed class CalDavClient : ICalDavClient
             // Try depth 0 for servers that disallow depth 1 at the configured URL.
         }
 
-        var single = await TryAsSingleCalendarAsync(configuredPath, ct).ConfigureAwait(false);
+        var single = await TryAsSingleCalendarAsync(configuredPath, accepts, ct).ConfigureAwait(false);
         return single is null ? [] : [single];
     }
 
@@ -111,6 +114,12 @@ public sealed class CalDavClient : ICalDavClient
     {
         var payload = IcalMapper.Serialize(evt);
         var href = string.IsNullOrWhiteSpace(evt.RemoteHref) ? $"{UidToFilename(evt.Uid)}.ics" : evt.RemoteHref;
+        return await PutResourceAsync(calendar, href, payload, ifMatchEtag, ifNoneMatchAny, ct).ConfigureAwait(false);
+    }
+
+    private async Task<PutResult> PutResourceAsync(CalendarInfo calendar, string href, string payload,
+        string? ifMatchEtag, bool ifNoneMatchAny, CancellationToken ct, bool exactTarget = false)
+    {
         var path = ResolveEventHref(calendar, href);
 
         using var resp = await SendRawAsync(
@@ -129,7 +138,7 @@ public sealed class CalDavClient : ICalDavClient
                     SetIfMatch(req, ifMatchEtag);
                 }
             },
-            ct: ct).ConfigureAwait(false);
+            ct: ct, exactTarget: exactTarget).ConfigureAwait(false);
 
         if (!resp.IsSuccessStatusCode)
         {
@@ -144,7 +153,7 @@ public sealed class CalDavClient : ICalDavClient
             // into a failed write that the sync engine might retry with stale preconditions.
             try
             {
-                etag = (await GetEventAsync(calendar, finalUri.PathAndQuery, ct).ConfigureAwait(false))?.ETag;
+                etag = (await GetEventCoreAsync(calendar, finalUri.PathAndQuery, ct, exactTarget).ConfigureAwait(false))?.ETag;
             }
             catch (CalDavException)
             {
@@ -186,9 +195,12 @@ public sealed class CalDavClient : ICalDavClient
     /// failures. Used by the sync engine to recover sync-collection entries that arrived
     /// without their calendar-data body (CQ-008).</summary>
     public async Task<RemoteEventEntry?> GetEventAsync(CalendarInfo calendar, string href, CancellationToken ct = default)
+        => await GetEventCoreAsync(calendar, href, ct, false).ConfigureAwait(false);
+
+    private async Task<RemoteEventEntry?> GetEventCoreAsync(CalendarInfo calendar, string href, CancellationToken ct, bool exactTarget)
     {
         href = ResolveEventHref(calendar, href);
-        using var resp = await SendRawAsync("GET", href, body: null, mediaType: null, configure: null, ct: ct).ConfigureAwait(false);
+        using var resp = await SendRawAsync("GET", href, body: null, mediaType: null, configure: null, ct: ct, exactTarget: exactTarget).ConfigureAwait(false);
         if (resp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
         {
             return null;
@@ -341,14 +353,14 @@ public sealed class CalDavClient : ICalDavClient
 
     // ---- discovery helpers -------------------------------------------------
 
-    private async Task<IReadOnlyList<CalendarInfo>> EnumerateCalendarsAsync(string homePath, CancellationToken ct)
+    private async Task<IReadOnlyList<CalendarInfo>> EnumerateCalendarsAsync(string homePath, Func<DavResponse, bool> accepts, CancellationToken ct)
     {
         var (ms, target) = await SendDavAsync("PROPFIND", homePath, RequestBodies.CalendarProps, depth: "1", ct).ConfigureAwait(false);
 
         var calendars = new List<CalendarInfo>();
         foreach (var r in ms.Responses)
         {
-            if (string.IsNullOrWhiteSpace(r.Href) || !MultistatusReader.IsEventCalendar(r))
+            if (string.IsNullOrWhiteSpace(r.Href) || !accepts(r))
             {
                 continue;
             }
@@ -361,11 +373,11 @@ public sealed class CalDavClient : ICalDavClient
         return calendars;
     }
 
-    private async Task<CalendarInfo?> TryAsSingleCalendarAsync(string path, CancellationToken ct)
+    private async Task<CalendarInfo?> TryAsSingleCalendarAsync(string path, Func<DavResponse, bool> accepts, CancellationToken ct)
     {
         var (ms, target) = await SendDavAsync("PROPFIND", path, RequestBodies.CalendarProps, depth: "0", ct).ConfigureAwait(false);
         var r = ms.Responses.FirstOrDefault();
-        if (r is null || string.IsNullOrWhiteSpace(r.Href) || !MultistatusReader.IsEventCalendar(r))
+        if (r is null || string.IsNullOrWhiteSpace(r.Href) || !accepts(r))
         {
             return null;
         }
@@ -410,21 +422,24 @@ public sealed class CalDavClient : ICalDavClient
     // ---- low-level HTTP ----------------------------------------------------
 
     private async Task<(Multistatus Status, Uri Target)> SendDavAsync(
-        string method, string path, string body, string depth, CancellationToken ct)
+        string method, string path, string body, string depth, CancellationToken ct, bool strictMultistatus = false, bool exactTarget = false)
     {
         using var resp = await SendRawAsync(method, path, body, "application/xml",
-            req => req.Headers.TryAddWithoutValidation("Depth", depth), ct).ConfigureAwait(false);
+            req => req.Headers.TryAddWithoutValidation("Depth", depth), ct, exactTarget).ConfigureAwait(false);
 
         if (!resp.IsSuccessStatusCode)
         {
             throw await HttpFailureAsync(method, path, resp, ct).ConfigureAwait(false);
         }
 
+        if (strictMultistatus && resp.StatusCode != System.Net.HttpStatusCode.MultiStatus)
+            throw new CalDavException($"{method} {path} returned an invalid DAV status.", (int)resp.StatusCode);
+
         var target = ResponseUri(resp, path);
         var xml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         try
         {
-            return (MultistatusReader.Read(xml), target);
+            return (MultistatusReader.Read(xml, strictMultistatus), target);
         }
         catch (XmlException ex)
         {
@@ -440,7 +455,7 @@ public sealed class CalDavClient : ICalDavClient
         string? body,
         string? mediaType,
         Action<HttpRequestMessage>? configure,
-        CancellationToken ct)
+        CancellationToken ct, bool exactTarget = false)
     {
         var current = ResolveRequestTarget(method, path, _origin);
         for (var hop = 0; ; hop++)
@@ -491,6 +506,9 @@ public sealed class CalDavClient : ICalDavClient
                     Log($"{method} {logPath} → {(int)resp.StatusCode} (refused cross-origin or invalid redirect)");
                     throw HttpFailure(method, logPath, resp, detail: "refused cross-origin or invalid redirect");
                 }
+
+                if (exactTarget && next != current)
+                    throw HttpFailure(method, logPath, resp, detail: "refused task redirect to another target");
 
                 Log($"{method} {logPath} → {(int)resp.StatusCode}");
                 if (hop == MaxRedirects)

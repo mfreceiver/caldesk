@@ -463,7 +463,7 @@ public sealed class CalendarWindowTests
             var calendars = (await fixture.Harness.Store.Calendars.GetAllAsync()).ToDictionary(calendar => calendar.DisplayName);
             var detail = DetailScrollViewer(window);
             var selected = vm.SelectedDay!;
-            Assert.Equal(selected.Header, Single<TextBlock>(detail, text => text.FontWeight == FontWeight.SemiBold).Text);
+            Assert.Equal(selected.Header, Single<TextBlock>(detail, text => text.FontWeight == FontWeight.SemiBold && text.Text == selected.Header).Text);
             var add = Single<Button>(detail, button => ReferenceEquals(button.Command, vm.AddNewCommand));
             Assert.Equal(fixture.Today, add.CommandParameter);
             Assert.True(add.IsVisible);

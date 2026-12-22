@@ -98,7 +98,18 @@ public partial class App : Application
             _windows = new CalendarWindowCoordinator(_settingsSvc, week, month, () => _dayChangeWatcher?.CheckNow());
             _windows.ExitRequested += (_, _) => RequestExit(desktop);
             _windows.ShowInitialView(desktop);
-            _sync.SyncCompleted += (_, _) => _windows.RefreshAfterSync();
+            week.TodoOpenRequested += OpenTodoDetails;
+            month.TodoOpenRequested += OpenTodoDetails;
+            week.TodoDateRequested += OpenTodos;
+            month.TodoDateRequested += OpenTodos;
+            _todoWeek = week;
+            _todoMonth = month;
+            _sync.SyncCompleted += (_, _) =>
+            {
+                _windows?.RefreshAfterSync();
+                _ = StartupLog.ObserveAsync(RefreshTodosAsync(CancellationToken.None), "Refreshing tasks");
+            };
+            _ = StartupLog.ObserveAsync(RefreshTodosAsync(CancellationToken.None), "Starting tasks");
             StartupLog.Log("Start: calendar windows shown");
 
             // The tray keeps the app reachable once both windows are hidden. When it fails, the
@@ -108,6 +119,7 @@ public partial class App : Application
                 _tray = new TrayController(Dispatcher.UIThread, new TrayCommands(
                     () => _windows.ToggleVisibility(),
                     () => OpenNewEvent(DateOnly.FromDateTime(DateTime.Today)),
+                    OpenNewTodo,
                     () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"),
                     () => _sync.ResolveConflictsCommand.Execute(null),
                     () => _ = StartupLog.ObserveAsync(OpenSettingsAsync(), "Opening settings"),
@@ -168,6 +180,7 @@ public partial class App : Application
             desktop.Exit -= OnDesktopExit;
 
         // Idempotent and in dependency order: stop what can still raise an event, then release.
+        _todoShutdown.Cancel();
         _dayChangeWatcher?.Dispose();
         _reminders?.Dispose();
         _sync?.Dispose();
