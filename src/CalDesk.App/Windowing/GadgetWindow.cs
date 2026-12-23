@@ -178,9 +178,17 @@ internal sealed class GadgetWindow : IGadgetWindow
 
     private (uint Style, uint ExStyle) ApplyStyles(uint style, uint exStyle)
     {
-        // Keep every other bit of the platform's styles; a calendar window is never an app window.
-        exStyle &= ~(uint)Win32.WS_EX_APPWINDOW;
-        exStyle |= (uint)Win32.WS_EX_TOOLWINDOW;
+        // Only the minimized workspace needs a taskbar entry for restoration.
+        if (_window.ShowInTaskbar)
+        {
+            exStyle &= ~(uint)Win32.WS_EX_TOOLWINDOW;
+            exStyle |= (uint)Win32.WS_EX_APPWINDOW;
+        }
+        else
+        {
+            exStyle &= ~(uint)Win32.WS_EX_APPWINDOW;
+            exStyle |= (uint)Win32.WS_EX_TOOLWINDOW;
+        }
         if (_noActivate)
             exStyle |= (uint)Win32.WS_EX_NOACTIVATE;
         else

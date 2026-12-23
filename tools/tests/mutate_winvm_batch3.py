@@ -830,6 +830,41 @@ MUTATIONS = {
         '        if int(r.get("status")) != 207:\n            return False\n',
         '        if False:\n            return False\n',
     ),
+    "GE workspace switch silently replaces its window": (
+        "winvm_batch3.py",
+        'and int(windows[0]["Hwnd"]) == hwnd,\n',
+        'and True,\n',
+    ),
+    "GF workspace switch does not wait for the requested form": (
+        "winvm_batch3.py",
+        'if len(toggles) == 1 and toggles[0].get("name") == after:\n',
+        'if len(toggles) == 1:\n',
+    ),
+    "GG contradictory today and selected labels accepted": (
+        "winvm_batch3.py",
+        '    _check((selected.group(1) == "今天") == (selected_date == today_date), "workspace selected date and today label disagree")\n',
+        '    pass\n',
+    ),
+    "GH neutral background accepted as today highlight": (
+        "winvm_batch3.py",
+        '    return round(sum(pixel[2] - pixel[0] for pixel in dominant) / len(dominant))\n',
+        '    return 35\n',
+    ),
+    "GI sync status accepted without its unique button": (
+        "winvm_scenarios.py",
+        '            if len(names) == 1 and names[0].startswith("同步状态："):\n',
+        '            if names and names[0].startswith("同步状态："):\n',
+    ),
+    "GJ in-progress sync counted as idle": (
+        "winvm_scenarios.py",
+        '            if last_status and "同步中" not in last_status:\n',
+        '            if last_status:\n',
+    ),
+    "GK a normal workspace accepted as maximized": (
+        "winvm_batch3.py",
+        '    _check(placement["showCmd"] == (3 if expected else 1), f"workspace maximize state should be {expected}: {placement}")\n',
+        '    pass\n',
+    ),
 }
 
 

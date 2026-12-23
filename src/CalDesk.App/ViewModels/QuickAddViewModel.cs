@@ -36,6 +36,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private readonly AppSettings _settings;
     private readonly SyncRunner _sync;
     private CalendarEvent? _editing;
+    private Func<Task<bool>>? _moveStillCurrent;
     private TodoSession? _todoSession;
     private bool _todoUnconfirmed;
     internal bool TodoSaved { get; private set; }
@@ -160,7 +161,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     public bool CanSave => !IsBusy && (IsTodo ? !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
         && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false });
-    public bool CanDelete => !IsBusy && IsEditing && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
+    public bool CanDelete => !IsBusy && IsEditing && _moveStillCurrent is null && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand))]
@@ -205,6 +206,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     public void InitializeForCreate(DateOnly dateHint, CalendarInfo? defaultCalendar)
     {
+        _moveStillCurrent = null;
         _editing = null;
         IsEditing = false;
         _endUserEdited = false;
@@ -244,6 +246,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     public void InitializeForEdit(CalendarEvent evt)
     {
+        _moveStillCurrent = null;
         _editing = evt;
         _editingCalendar = _calendars.FirstOrDefault(c => c.Id == evt.CalendarId);
         IsEditing = true;
@@ -297,6 +300,31 @@ public sealed partial class QuickAddViewModel : ObservableObject
         {
             _isInitializing = false;
         }
+    }
+
+    internal void InitializeMove(DateOnly target, Func<Task<bool>> stillCurrent)
+    {
+        _moveStillCurrent = stillCurrent;
+        DeleteCommand.NotifyCanExecuteChanged();
+        var days = target.DayNumber - DateOnly.FromDateTime(StartDate).DayNumber;
+        _isInitializing = true;
+        try
+        {
+            StartDate = StartDate.AddDays(days);
+            EndDate = EndDate.AddDays(days);
+            if (!IsAllDay && StartTime is { } start && _editing is { } evt)
+            {
+                var local = DateTime.SpecifyKind(StartDate.Date.Add(start.ToTimeSpan()), DateTimeKind.Unspecified);
+                if (!TimeZoneInfo.Local.IsInvalidTime(local))
+                {
+                    var utc = TimeZoneInfo.ConvertTimeToUtc(local, TimeZoneInfo.Local);
+                    var end = TimeZoneInfo.ConvertTimeFromUtc(utc.Add(evt.EndUtc - evt.StartUtc), TimeZoneInfo.Local);
+                    EndDate = end.Date;
+                    EndTime = TimeOnly.FromDateTime(end);
+                }
+            }
+        }
+        finally { _isInitializing = false; }
     }
 
     partial void OnStartDateChanged(DateTime value)
@@ -477,6 +505,8 @@ public sealed partial class QuickAddViewModel : ObservableObject
             evt.ICalendarData = IcalMapper.Serialize(evt);
             if (_editing is null)
                 await _events.CreateAsync(evt);
+            else if (_moveStillCurrent is not null)
+                await _events.UpdateIfCurrentAsync(evt, _moveStillCurrent);
             else
                 await _events.UpdateAsync(evt);
             await FinishMutationAsync();
@@ -581,8 +611,8 @@ public sealed partial class QuickAddViewModel : ObservableObject
             IsAllDay = IsAllDay,
             StartUtc = range.StartUtc,
             EndUtc = range.EndUtc,
-            TimeZoneId = IsAllDay ? null : tz.Id,
-            IsFloating = false,
+            TimeZoneId = _moveStillCurrent is not null && _editing is not null ? _editing.TimeZoneId : IsAllDay ? null : tz.Id,
+            IsFloating = _moveStillCurrent is not null && _editing?.IsFloating == true,
             RecurrenceRule = Repeat switch
             {
                 RecurrencePick.Daily => "FREQ=DAILY;INTERVAL=1",

@@ -92,6 +92,164 @@ class _Guest:
         return {"hwnd": args["hwnd"], "placement": dict(self.applied or {PASCAL[k]: v for k, v in wanted.items()}), "window": {}}
 
 
+class WorkspaceSwitchTest(unittest.TestCase):
+    class Driver:
+        def __init__(self):
+            self.label = "展开"
+            self.hwnd = 123
+            self.extra = []
+
+        def windows(self, **kwargs):
+            return [{"Title": "CalDesk", "Hwnd": self.hwnd}, *self.extra]
+
+        def uia(self, **kwargs):
+            return [{"name": self.label, "rect": {"x": 1}, "isOffscreen": False}]
+
+        def click_uia(self, *args, **kwargs):
+            self.label = "收起" if self.label == "展开" else "展开"
+
+    def test_switch_preserves_single_window_handle_in_both_directions(self):
+        drv = self.Driver()
+        self.assertEqual(b3._switch_workspace(drv, compact=False)["Hwnd"], 123)
+        self.assertEqual(b3._switch_workspace(drv, compact=True)["Hwnd"], 123)
+
+    def test_switch_can_capture_raw_click_for_foreground_evidence(self):
+        drv = self.Driver()
+        evidence = []
+        def click(label):
+            evidence.append(label)
+            drv.click_uia()
+        self.assertEqual(b3._switch_workspace(drv, compact=False, click=click)["Hwnd"], 123)
+        self.assertEqual(evidence, ["展开"])
+
+    def test_rejects_replaced_or_duplicate_window(self):
+        drv = self.Driver()
+        original_click = drv.click_uia
+        def replace(*args, **kwargs):
+            original_click(*args, **kwargs)
+            drv.hwnd = 124
+        drv.click_uia = replace
+        with self.assertRaises(ScenarioFailure):
+            b3._switch_workspace(drv, compact=False, timeout=0.01)
+        drv = self.Driver()
+        drv.extra = [{"Title": "CalDesk 月视图", "Hwnd": 456}]
+        with self.assertRaises(ScenarioFailure):
+            b3._switch_workspace(drv, compact=False, timeout=0.01)
+
+    def test_rejects_wrong_or_unchanged_toggle(self):
+        drv = self.Driver()
+        drv.label = "收起"
+        with self.assertRaises(ScenarioFailure):
+            b3._switch_workspace(drv, compact=False, timeout=0.01)
+        drv.label = "展开"
+        drv.click_uia = lambda *args, **kwargs: None
+        with self.assertRaises(ScenarioFailure):
+            b3._switch_workspace(drv, compact=False, timeout=0.01)
+
+    def test_workspace_date_requires_one_visible_named_button(self):
+        drv = self.Driver()
+        drv.uia = lambda **kwargs: [{"name": "12月23日 周三", "rect": {"x": 1}}]
+        self.assertEqual(b3._workspace_date_text(drv), "12月23日 周三")
+        drv.uia = lambda **kwargs: [{"name": "", "rect": {"x": 1}}]
+        with self.assertRaises(ScenarioFailure):
+            b3._workspace_date_text(drv)
+
+    def test_drag_area_points_use_actual_accessible_rectangle(self):
+        drv = self.Driver()
+        drv.uia = lambda **kwargs: [{"rect": {"x": 100, "y": 200, "width": 80, "height": 40}}]
+        self.assertEqual(b3._workspace_drag_point(drv, 0.25), (120, 220))
+        self.assertEqual(b3._workspace_drag_point(drv, 0.75), (160, 220))
+        drv.uia = lambda **kwargs: []
+        with self.assertRaises(ScenarioFailure):
+            b3._workspace_drag_point(drv, 0.5)
+
+    def test_workspace_day_state_checks_selected_and_today_independently(self):
+        drv = self.Driver()
+        def query(**kwargs):
+            names = {"WorkspaceDate": "选中 2026-12-20", "WorkspaceToday": "回到今天 2026-12-23"}
+            return [{"name": names[kwargs["automation_id"]], "rect": {"x": 1}}]
+        drv.uia = query
+        self.assertEqual(b3._workspace_day_state(drv), {"selected": "2026-12-20", "today": "2026-12-23", "following": False})
+        def contradictory(**kwargs):
+            names = {"WorkspaceDate": "今天 2026-12-20", "WorkspaceToday": "回到今天 2026-12-23"}
+            return [{"name": names[kwargs["automation_id"]], "rect": {"x": 1}}]
+        drv.uia = contradictory
+        with self.assertRaises(ScenarioFailure):
+            b3._workspace_day_state(drv)
+        drv.uia = lambda **kwargs: [{"name": "今天 2026-12-20", "rect": {"x": 1}}]
+        with self.assertRaises(ScenarioFailure):
+            b3._workspace_day_state(drv)
+
+    def test_today_highlight_score_uses_dominant_background(self):
+        self.assertEqual(b3._today_highlight_score([(219, 234, 254)] * 30 + [(0, 0, 0)]), 35)
+        self.assertEqual(b3._today_highlight_score([(240, 240, 240)] * 30), 0)
+        with self.assertRaises(ScenarioFailure):
+            b3._today_highlight_score([])
+
+    def test_workspace_font_metrics_require_visible_seeded_text(self):
+        drv = self.Driver()
+        drv.windows = lambda **kwargs: [{"Title": "CalDesk", "Hwnd": 123, "Width": 1200, "Height": 800}]
+        drv.uia = lambda **kwargs: [
+            {"controlType": "Text", "name": "CalTest AllDay Today", "rect": {"height": 18}},
+            {"controlType": "Text", "name": "今日", "rect": {"height": 16}},
+            {"controlType": "Text", "name": "hidden", "rect": {"height": 40}, "isOffscreen": True},
+        ]
+        metrics = b3._workspace_font_metrics(drv)
+        self.assertEqual(metrics["seedTextH"], 18)
+        self.assertEqual(metrics["textHeightSum"], 34)
+        drv.uia = lambda **kwargs: []
+        with self.assertRaises(ScenarioFailure):
+            b3._workspace_font_metrics(drv)
+
+    def test_restart_waits_for_visible_toggle_and_rejects_wrong_or_duplicate_controls(self):
+        drv = self.Driver()
+        drv.uia_wait = b3.CalDeskVmDriver.uia_wait.__get__(drv)
+        drv.label = "收起"
+        visible = drv.uia()
+        drv.uia = mock.Mock(side_effect=[[], visible])
+        with mock.patch.object(b3.time, "sleep"):
+            b3._verify_expanded_restart(drv)
+        self.assertEqual(drv.uia.call_count, 2)
+        for invalid in (visible * 2, [dict(visible[0], name="展开")]):
+            drv.uia = mock.Mock(return_value=invalid)
+            with self.assertRaises(ScenarioFailure):
+                b3._verify_expanded_restart(drv)
+
+    def test_maximize_evidence_requires_native_window_placement(self):
+        drv = self.Driver()
+        with mock.patch.object(b3, "_window_placement", return_value={"showCmd": 3}) as placement:
+            self.assertEqual(b3._assert_workspace_maximized(drv, True), {"showCmd": 3})
+            placement.assert_called_once_with(drv, 123)
+        with mock.patch.object(b3, "_window_placement", return_value={"showCmd": 1}):
+            with self.assertRaises(ScenarioFailure):
+                b3._assert_workspace_maximized(drv, True)
+
+
+class SyncStatusControlTest(unittest.TestCase):
+    def test_reads_only_the_named_workspace_status_button(self):
+        driver = mock.Mock()
+        driver.uia.return_value = [{"name": "同步状态：同步于·12:34", "rect": {"x": 1}}]
+        self.assertEqual(CalDeskVmDriver.wait_sync_idle(driver, timeout=0.1), "同步于·12:34")
+        driver.uia.assert_called_with(title="CalDesk", exact_title=True, automation_id="WorkspaceSyncStatus", control_type="Button")
+
+    def test_does_not_treat_unrelated_or_ambiguous_text_as_status(self):
+        driver = mock.Mock()
+        driver.uia.return_value = [{"name": "待办", "rect": {"x": 1}}]
+        self.assertEqual(CalDeskVmDriver.wait_sync_idle(driver, timeout=0.001), "")
+        driver.uia.return_value = [{"name": "同步状态：同步于·12:34", "rect": {"x": 1}}] * 2
+        self.assertEqual(CalDeskVmDriver.wait_sync_idle(driver, timeout=0.001), "")
+
+    def test_waits_for_sync_to_leave_in_progress(self):
+        driver = mock.Mock()
+        driver.uia.side_effect = [
+            [{"name": "同步状态：同步中", "rect": {"x": 1}}],
+            [{"name": "同步状态：同步于·12:34", "rect": {"x": 1}}],
+        ]
+        with mock.patch.object(wvm.time, "sleep"):
+            self.assertEqual(CalDeskVmDriver.wait_sync_idle(driver, timeout=0.1), "同步于·12:34")
+        self.assertEqual(driver.uia.call_count, 2)
+
+
 class PlacementFieldsTest(unittest.TestCase):
     def test_reads_the_pascal_case_report_that_broke_the_full_run(self) -> None:
         self.assertEqual(b3._placement_fields(RAW_PLACEMENT), FIELDS)

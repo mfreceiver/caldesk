@@ -2,6 +2,8 @@
 
 > 移植并适配自 `lv6-remark` 的 `winvm` 工具链：在 Linux 开发机上通过 SSH 驱动局域网内的 Windows 11 虚拟机，对 **CalDesk** 进行单文件部署、桌面交互、截图取证、日志排查与实机烟测。
 
+> 2026-12-23 在 Win11 虚拟机运行含最小化和独立待办栏的单主窗口版 `scenario batch3`，19 项全部通过，零警告。本次额外点击精简窗最小化按钮并从托盘还原，窗口状态和任务栏样式均符合预期。步骤 13 实际重启了 Explorer。5 次冷启动中位数 1147 ms，空闲 310 秒期间 CPU 平均占用 0.64%，未出现崩溃或 WER 报告。复验时请以当次 `batch3-report.json` 为准。场景使用隔离测试服务器，未覆盖与 calwidget 在同一 Radicale 清单上的双向操作。
+
 ## 1. 工具组成与工作机制
 
 | 文件 | 作用 |
@@ -86,19 +88,19 @@ python3 tools/winvm.py scenario batch3
 | §12-1 空闲 CPU／内存（增长低于阈值） | 步骤 18 → 稳定 10 s 后连续 300 s（10×30 s）采样，判增长／变化低于阈值（`cpuPercentAvg` < 5%、`privateMBDelta` ≤ 48 MB、`workingSetMBDelta` ≤ 96 MB、`privateSlopeMBPerMin` < 1.0 MB/min、`abs(handlesDelta)` ≤ 500、`abs(threadsDelta)` ≤ 20、`allResponding` 为真且期间崩溃／WER 为 0），任一超标判 FAIL；原始 `samples`、`cpuPercentPerInterval`、`cpuPercentMaxInterval`、`windowSeconds` 只记录 | 自动 |
 | §12-1 Windows 构建机源码构建、测试、出包 | 不在本工具范围（见 [`docs/WINDOWS-BUILD.md`](./WINDOWS-BUILD.md)） | 需人工 |
 | §12-2 旧配置（含独立周月尺寸）、数据库和已存凭据启动 | 无（本场景用的是清空后的隔离配置） | 需人工 |
-| §12-3 无标题栏、不透明、系统阴影与圆角 | 步骤 4 截图 | 需目检 |
+| §12-3 自绘标题栏、不透明、系统阴影与圆角 | 步骤 4 截图 | 需目检 |
 | §12-3 不进任务栏和 Alt+Tab | 步骤 4 → `toolWindow` | 自动 |
 | §12-3 普通／置顶／桌面三种模式与切换 | 步骤 4 → `ranks`（含未激活的参照窗，验「沉底」） | 自动 |
 | §12-3 重启后保持模式 | 步骤 4 → `restarted` | 自动 |
-| §12-3 桌面模式不抢前台焦点 | 步骤 4 → `focusVerdicts`（`failed` 为空） | 自动 |
+| §12-3 精简桌面模式不抢前台；展开可激活、收起恢复桌面模式 | 步骤 4 → `focusVerdicts`（`failed` 为空）、`expandedForeground`、`afterCompact` | 自动 |
 | §12-3 显式打开的对话框能获得输入焦点 | 步骤 4 → `dialogFocus` | 自动 |
-| §12-4 拖动标题区与灰带移动窗口，按钮上拖动不动 | 步骤 5 → `titleStrip`、`headerBand`、`todayButton` | 自动 |
+| §12-4 标题拖动区两点均可移动窗口，按钮上拖动不动 | 步骤 5 → `titleStrip`、`headerBand`（标题区第二点）、`todayButton` | 自动 |
 | §12-4 锁定后拖不动、缩放与导航仍可用、有提示 | 步骤 6 → `dragWhileLocked`、`headerBandDragWhileLocked`、`resizeWhileLocked`、`tooltipHits` | 自动 |
-| §12-4 周月各自的位置与尺寸跨切换、跨重启保持 | 步骤 7 → `afterWeekMonth`、`afterRestart`、`monthAfterRestart`、`weekAfterMonth` | 自动 |
+| §12-4 精简与综合形态共用窗口句柄，各自的位置与尺寸跨切换、跨重启保持 | 步骤 7 → `afterWeekMonth`、`afterRestart`、`monthAfterRestart`、`weekAfterMonth` | 自动 |
 | §12-4 拖动时同步、松手只补一次刷新；滚动条与四边四角 | 无（步骤 7 的 `monthResize` 只证明原生缩放可用一次） | 需人工 |
 | §12-5 混合 DPI／副屏／负坐标 | 无 | 需物理机 |
 | §12-6 周月内容逐项目视 | 步骤截图 | 需目检 |
-| §12-6 字号 S／M／L | 步骤 9 → `detailTextStrictlyIncreasing`、`detailPanelRecomputed`、`detailRestored`（只量文本；布局见 `coveredPreciselyBy` 列出的无头测试） | 自动（仅度量） |
+| §12-6 字号 S／M／L | 步骤 9 → `small`、`medium`、`large`、`smallAgain`，比较同一日程文字高度及可见文字高度总和 | 自动（仅度量） |
 | §12-7 浅色／深色／跟随系统，含运行中翻转系统主题 | 步骤 8 → `explicitOppositeOfSystem`、`systemFlipped`、`systemRestored` | 自动 |
 | §12-8 快速新增能从托盘打开与关闭 | 步骤 11 → `新建事项`（`opened`、`closed`） | 自动 |
 | §12-8 输入法候选位置、Enter／Esc、提醒与重复规则 | 无（逻辑由无头测试覆盖，输入法行为只能人工看） | 需人工 |

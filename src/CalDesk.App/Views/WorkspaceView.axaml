@@ -1,0 +1,69 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CalDesk.App.Views.WorkspaceView"
+             x:ClassModifier="internal"
+             Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource ForegroundBrush}"
+             FontSize="{DynamicResource FontBase}">
+    <UserControl.Styles>
+        <Style Selector="Button.nav">
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="MinWidth" Value="28"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="Button.nav.active">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <Border Padding="8,6" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <Button x:Name="Toggle" AutomationProperties.AutomationId="WorkspaceToggle" DockPanel.Dock="Right" Classes="nav"/>
+                <Button x:Name="CompactAdd" AutomationProperties.AutomationId="WorkspaceNewEvent" DockPanel.Dock="Right" Classes="nav"/>
+                <Button x:Name="RightToggle" DockPanel.Dock="Right" Classes="nav"/>
+                <Button x:Name="LeftToggle" DockPanel.Dock="Left" Classes="nav"/>
+                <WrapPanel Orientation="Horizontal">
+                    <Button x:Name="Prev" AutomationProperties.AutomationId="WorkspacePrev" Classes="nav" Content="‹" ToolTip.Tip="上一期 (Ctrl+←)"/>
+                    <Button x:Name="DateLabel" AutomationProperties.AutomationId="WorkspaceDate" Classes="nav" FontWeight="SemiBold" ToolTip.Tip="选择日期 (Ctrl+G)"/>
+                    <Button x:Name="Next" AutomationProperties.AutomationId="WorkspaceNext" Classes="nav" Content="›" ToolTip.Tip="下一期 (Ctrl+→)"/>
+                    <Button x:Name="Today" AutomationProperties.AutomationId="WorkspaceToday" Classes="nav" Content="今天"/>
+                    <StackPanel x:Name="Modes" Orientation="Horizontal" Margin="12,0,0,0" Spacing="2"/>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+        <UniformGrid x:Name="Quick" Grid.Row="1" Rows="1" Margin="8,6,8,0"/>
+        <WrapPanel x:Name="Filters" Grid.Row="1" Margin="10,6">
+            <TextBox x:Name="Search" Width="208" PlaceholderText="搜索标题、备注  Ctrl+F" Margin="0,0,8,0"/>
+            <ComboBox x:Name="Kind" SelectedIndex="0" Margin="0,0,8,0">
+                <ComboBoxItem>全部类型</ComboBoxItem>
+                <ComboBoxItem>仅日程</ComboBoxItem>
+                <ComboBoxItem>仅待办</ComboBoxItem>
+            </ComboBox>
+            <StackPanel x:Name="Ranges" Orientation="Horizontal" Spacing="2"/>
+        </WrapPanel>
+        <TextBlock x:Name="Warning" Grid.Row="2" Margin="12,3" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" IsVisible="False"/>
+        <Grid x:Name="Body" Grid.Row="3" ColumnDefinitions="Auto,*,Auto">
+            <Border x:Name="Left" Width="198" Padding="10" Background="{DynamicResource HeaderBrush}">
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="10">
+                        <Button x:Name="NewEvent" Theme="{StaticResource CardPrimaryButton}" Content="＋ 新建事项" HorizontalAlignment="Stretch"/>
+                        <Button x:Name="NewTodo" Theme="{StaticResource CardButton}" Content="＋ 新建待办" HorizontalAlignment="Stretch"/>
+                        <StackPanel x:Name="Mini"/>
+                        <StackPanel x:Name="Sources" Spacing="4"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <Grid Grid.Column="1" x:Name="Main"/>
+            <Border Grid.Column="2" x:Name="Right" Width="286" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource BorderBrush}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="未完成待办" Margin="12,10,12,0" FontWeight="SemiBold"/>
+                    <ContentControl x:Name="Details" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

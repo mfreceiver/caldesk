@@ -1,5 +1,4 @@
 using CalDesk.App.Services;
-using CalDesk.App.ViewModels;
 using CalDesk.CalDav;
 
 namespace CalDesk.App;
@@ -12,8 +11,7 @@ public partial class App
     private readonly CancellationTokenSource _todoShutdown = new();
     private readonly TodoRefreshCoordinator _todoRefresh = new();
     private bool _todoPartial;
-    private WeekViewModel? _todoWeek;
-    private MonthViewModel? _todoMonth;
+    private Guid? _todoPartialAccount;
 
     /// <summary>Publish cached tasks immediately, then synchronize and publish the updated cache.</summary>
     internal Task RefreshTodosAsync(CancellationToken ct) => RefreshTodosAsync(ct, localChange: false);
@@ -29,28 +27,39 @@ public partial class App
                 var account = (await store.Accounts.GetAllAsync(token)).FirstOrDefault();
                 if (account is null)
                 {
-                    PublishTodoSnapshot(new TodoCalendarSnapshot([]));
+                    _todoPartialAccount = null;
+                    _todoPartial = false;
+                    _windows?.SetSyncPartial(false);
+                    _windows?.Refresh();
                     return;
                 }
-                var snapshot = await TodoCacheSnapshotReader.ReadAsync(store.Todos, account.Id, _todoPartial, token);
                 if (await IsCurrentTodoAccountAsync(account.Id, token))
-                    PublishTodoSnapshot(TodoPreferenceService.Filter(Settings.Current, account.Id, snapshot));
+                {
+                    _windows?.SetSyncPartial(_todoPartialAccount == account.Id && _todoPartial);
+                    _windows?.Refresh();
+                }
             }, async () =>
             {
                 var store = Store;
                 var account = (await store.Accounts.GetAllAsync(token)).FirstOrDefault();
                 if (account is null) return;
+                var partial = false;
                 try
                 {
                     await using var client = await ClientFactory.CreateAsync(account, token);
                     var result = await new TodoSyncEngine((CalDavClient)client, store.Todos).SyncAsync(token);
-                    _todoPartial = result.DiscoveryError is not null || result.Lists.Any(x => x.Error is not null);
+                    partial = result.DiscoveryError is not null || result.Lists.Any(x => x.Error is not null);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     Diagnostics.StartupLog.Log(ex, "Task sync failed");
-                    _todoPartial = true;
+                    partial = true;
+                }
+                if (await IsCurrentTodoAccountAsync(account.Id, token))
+                {
+                    _todoPartialAccount = account.Id;
+                    _todoPartial = partial;
                 }
             }, localChange).WaitAsync(ct);
         }
@@ -60,12 +69,4 @@ public partial class App
     private async Task<bool> IsCurrentTodoAccountAsync(Guid id, CancellationToken ct) =>
         !_todoShutdown.IsCancellationRequested && (await Store.Accounts.GetAllAsync(ct)).FirstOrDefault()?.Id == id;
 
-    private void PublishTodoSnapshot(TodoCalendarSnapshot snapshot)
-    {
-        var now = DateTimeOffset.Now;
-        var zone = TimeZoneInfo.Local;
-        _todoWeek?.SetTodoSnapshot(snapshot, now, zone);
-        _todoMonth?.SetTodoSnapshot(snapshot, now, zone);
-        foreach (var window in _todoWindows.ToArray()) window.CacheChanged(snapshot.IsPartial);
-    }
 }

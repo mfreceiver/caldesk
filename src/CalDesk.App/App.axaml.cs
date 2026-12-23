@@ -11,6 +11,7 @@ using CalDesk.App.Models;
 using CalDesk.App.Services;
 using CalDesk.App.ViewModels;
 using CalDesk.App.Windowing;
+using CalDesk.App.Views;
 using CalDesk.CalDav;
 using CalDesk.CalDav.Recurrence;
 using CalDesk.Core.Services;
@@ -30,7 +31,8 @@ public partial class App : Application
     private CalDavClientFactory? _factory;
     private EventService? _events;
     private SyncRunner? _sync;
-    private CalendarWindowCoordinator? _windows;
+    private WorkspaceWindowCoordinator? _windows;
+    private TodoSession? _workspaceSession;
     private TrayController? _tray;
     private ReminderService? _reminders;
     private DayChangeWatcher? _dayChangeWatcher;
@@ -93,17 +95,27 @@ public partial class App : Application
 
             var recurrenceCache = new RecurringEventCache();
             var views = new CalendarViewService(new IcalRecurrenceExpander(recurrenceCache));
-            var week = new WeekViewModel(_store, views, _events, _sync, OpenNewEvent, OpenEventEditor, ConfirmEventDeletion);
-            var month = new MonthViewModel(_store, views, _sync, OpenNewEvent, OpenEventEditor);
-            _windows = new CalendarWindowCoordinator(_settingsSvc, week, month, () => _dayChangeWatcher?.CheckNow());
+            _workspaceSession = new TodoSession(_store.Todos,
+                async ct => (await _store.Accounts.GetAllAsync(ct)).FirstOrDefault(),
+                () => NotifyTodoChanged(), ct => RefreshTodosAsync(ct));
+            var reader = new WorkspaceReader(_store, views, _workspaceSession, settings);
+            var actions = new WorkspaceActions(_workspaceSession, OpenNewEvent,
+                date => _ = StartupLog.ObserveAsync(OpenQuickAddAsync(date, null, true), "Opening new task"),
+                OpenEventEditor, OpenTodoDetails,
+                () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"))
+            { MoveEvent = MoveWorkspaceEvent };
+            var workspace = new WorkspaceView(reader, actions);
+            _windows = new WorkspaceWindowCoordinator(_settingsSvc, workspace, () => _dayChangeWatcher?.CheckNow(),
+                () => _ = StartupLog.ObserveAsync(OpenSettingsAsync(), "Opening settings"), OpenSyncStatus,
+                () => OpenNewEvent(null), OpenNewTodo,
+                () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"));
+            _windows.SetSyncStatus(_sync.StatusText);
+            _sync.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(SyncRunner.StatusText)) _windows?.SetSyncStatus(_sync.StatusText);
+            };
             _windows.ExitRequested += (_, _) => RequestExit(desktop);
             _windows.ShowInitialView(desktop);
-            week.TodoOpenRequested += OpenTodoDetails;
-            month.TodoOpenRequested += OpenTodoDetails;
-            week.TodoDateRequested += OpenTodos;
-            month.TodoDateRequested += OpenTodos;
-            _todoWeek = week;
-            _todoMonth = month;
             _sync.SyncCompleted += (_, _) =>
             {
                 _windows?.RefreshAfterSync();
@@ -112,8 +124,8 @@ public partial class App : Application
             _ = StartupLog.ObserveAsync(RefreshTodosAsync(CancellationToken.None), "Starting tasks");
             StartupLog.Log("Start: calendar windows shown");
 
-            // The tray keeps the app reachable once both windows are hidden. When it fails, the
-            // windows stay closable so there is always a way out.
+            // The tray keeps the app reachable while the workspace is hidden. When it fails, the
+            // window stays closable so there is always a way out.
             if (OperatingSystem.IsWindowsVersionAtLeast(6, 1))
             {
                 _tray = new TrayController(Dispatcher.UIThread, new TrayCommands(
@@ -185,6 +197,8 @@ public partial class App : Application
         _reminders?.Dispose();
         _sync?.Dispose();
         _windows?.Dispose();
+        if (_workspaceSession is { } session)
+            _ = StartupLog.ObserveAsync(session.DisposeAsync().AsTask(), "Disposing task session");
         _tray?.Dispose();
         _dayChangeWatcher = null;
         _reminders = null;

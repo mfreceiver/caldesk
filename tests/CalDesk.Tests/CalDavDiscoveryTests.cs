@@ -16,7 +16,7 @@ public sealed class CalDavDiscoveryTests
     private static Account MakeAccount(string serverUrl = Origin) => new()
     {
         ServerUrl = serverUrl,
-        Username = "mar",
+        Username = "tester",
         CredentialTarget = "test",
     };
 
@@ -48,7 +48,7 @@ public sealed class CalDavDiscoveryTests
         MultistatusProp("/", "current-user-principal", $"<d:href>{principalHref}</d:href>");
 
     private static string HomeSetXml(string homeHref) =>
-        MultistatusProp("/principals/mar/", "calendar-home-set", $"<d:href>{homeHref}</d:href>", "urn:ietf:params:xml:ns:caldav");
+        MultistatusProp("/principals/tester/", "calendar-home-set", $"<d:href>{homeHref}</d:href>", "urn:ietf:params:xml:ns:caldav");
 
     private static string EnumerateCalendarsXml(string homeHref, params (string href, string name)[] calendars)
     {
@@ -137,12 +137,12 @@ public sealed class CalDavDiscoveryTests
         // 1) well-known → 302 to /caldav/
         handler.Enqueue(HttpStatusCode.Found, location: "/caldav/");
         // 2) redirected PROPFIND at /caldav/ → principal
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
         // 3) principal → home-set
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         // 4) enumerate home
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/", ("/calendars/mar/work/", "Work"), ("/calendars/mar/home/", "Home")));
+            EnumerateCalendarsXml("/calendars/tester/", ("/calendars/tester/work/", "Work"), ("/calendars/tester/home/", "Home")));
 
         await using var client = MakeClient(handler);
         var calendars = await client.DiscoverCalendarsAsync();
@@ -170,12 +170,12 @@ public sealed class CalDavDiscoveryTests
         // 1) well-known 404 → no principal
         handler.Enqueue(HttpStatusCode.NotFound);
         // 2) fallback: PROPFIND current-user-principal on ServerUrl root "/"
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
         // 3) home-set
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         // 4) enumerate
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/", ("/calendars/mar/work/", "Work")));
+            EnumerateCalendarsXml("/calendars/tester/", ("/calendars/tester/work/", "Work")));
 
         await using var client = MakeClient(handler, MakeAccount("https://caldav.example:8443/"));
         var calendars = await client.DiscoverCalendarsAsync();
@@ -195,13 +195,13 @@ public sealed class CalDavDiscoveryTests
     public async Task Discover_HappyPath_NoRedirect()
     {
         var handler = new ScriptedHandler();
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/",
-                ("/calendars/mar/work/", "Work"),
-                ("/calendars/mar/personal/", "Personal"),
-                ("/calendars/mar/shared/", "Shared")));
+            EnumerateCalendarsXml("/calendars/tester/",
+                ("/calendars/tester/work/", "Work"),
+                ("/calendars/tester/personal/", "Personal"),
+                ("/calendars/tester/shared/", "Shared")));
 
         var logs = new List<string>();
         await using var client = MakeClient(handler, log: logs.Add);
@@ -229,10 +229,10 @@ public sealed class CalDavDiscoveryTests
         // well-known open-redirects off-origin — must NOT be followed
         handler.Enqueue(HttpStatusCode.Found, location: "https://evil.example/steal");
         // safe fallback after refused hop: root principal chain
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/", ("/calendars/mar/work/", "Work")));
+            EnumerateCalendarsXml("/calendars/tester/", ("/calendars/tester/work/", "Work")));
 
         await using var client = MakeClient(handler, log: logs.Add);
         var calendars = await client.DiscoverCalendarsAsync();
@@ -274,12 +274,12 @@ public sealed class CalDavDiscoveryTests
         var handler = new ScriptedHandler();
         // same-origin redirect only — if code cleared DefaultRequestHeaders on any hop, auth would vanish
         handler.Enqueue(HttpStatusCode.Found, location: "/caldav/");
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/", ("/calendars/mar/work/", "Work")));
+            EnumerateCalendarsXml("/calendars/tester/", ("/calendars/tester/work/", "Work")));
 
-        var auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes("mar:secret")));
+        var auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes("tester:secret")));
         var origin = new Uri(Origin);
         using var http = new HttpClient(handler) { BaseAddress = origin };
         http.DefaultRequestHeaders.Authorization = auth;
@@ -303,7 +303,7 @@ public sealed class CalDavDiscoveryTests
         var cal = new CalendarInfo
         {
             AccountId = Guid.NewGuid(),
-            RemoteUrl = Origin + "calendars/mar/work/",
+            RemoteUrl = Origin + "calendars/tester/work/",
             DisplayName = "Work",
         };
 
@@ -332,7 +332,7 @@ public sealed class CalDavDiscoveryTests
         var cal = new CalendarInfo
         {
             AccountId = Guid.NewGuid(),
-            RemoteUrl = Origin + "calendars/mar/work/",
+            RemoteUrl = Origin + "calendars/tester/work/",
             DisplayName = "Work",
         };
 
@@ -357,18 +357,18 @@ public sealed class CalDavDiscoveryTests
         var cal = new CalendarInfo
         {
             AccountId = Guid.NewGuid(),
-            RemoteUrl = Origin + "calendars/mar/work/",
+            RemoteUrl = Origin + "calendars/tester/work/",
             DisplayName = "Work",
         };
 
         await client.DeleteEventAsync(
             cal,
-            "https://caldav.example:8443/calendars/mar/work/x.ics",
+            "https://caldav.example:8443/calendars/tester/work/x.ics",
             "\"etag1\"");
 
         Assert.Single(handler.Requests);
         Assert.Equal("DELETE", handler.Requests[0].Method);
-        Assert.Equal("/calendars/mar/work/x.ics", handler.Requests[0].Path);
+        Assert.Equal("/calendars/tester/work/x.ics", handler.Requests[0].Path);
         // Must not leave an absolute foreign-looking RequestUri host; relative path keeps BaseAddress.
         var host = handler.Requests[0].Host;
         Assert.True(
@@ -386,10 +386,10 @@ public sealed class CalDavDiscoveryTests
         // caller token — discovery must treat that like other failures and try fallbacks.
         var handler = new ScriptedHandler();
         handler.Enqueue((_, _) => throw new OperationCanceledException("simulated HttpClient.Timeout"));
-        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/mar/"));
-        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/mar/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, PrincipalXml("/principals/tester/"));
+        handler.Enqueue(HttpStatusCode.MultiStatus, HomeSetXml("/calendars/tester/"));
         handler.Enqueue(HttpStatusCode.MultiStatus,
-            EnumerateCalendarsXml("/calendars/mar/", ("/calendars/mar/work/", "Work")));
+            EnumerateCalendarsXml("/calendars/tester/", ("/calendars/tester/work/", "Work")));
 
         await using var client = MakeClient(handler);
         var calendars = await client.DiscoverCalendarsAsync();

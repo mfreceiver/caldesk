@@ -6,6 +6,31 @@ namespace CalDesk.Tests;
 
 public class TodoEditorSerializationTests
 {
+    [Theory]
+    [InlineData("Asia/Taipei", "DUE:20261225T180000Z", "DUE:20261226T180000Z", "2026-12-27")]
+    [InlineData("America/Los_Angeles", "DUE:20261225T020000Z", "DUE:20261228T020000Z", "2026-12-27")]
+    [InlineData("Asia/Taipei", "DUE;TZID=America/New_York:20261225T180000", "DUE;TZID=America/New_York:20261226T180000", "2026-12-27")]
+    public void MoveUsesDisplayedLocalDate(string localZone, string due, string expected, string target)
+    {
+        var raw = $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\nSUMMARY:a\r\n{due}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        var item = TodoItem.Parse(new RemoteEventEntry("/a", "\"v1\"", raw));
+        var result = item.MoveDue("a", "", DateOnly.Parse(target), TimeZoneInfo.FindSystemTimeZoneById(localZone));
+        Assert.Contains(expected + "\r\n", result);
+        var parsed = Calendar.Load(new StringReader(result))!.Todos.Single().Due!;
+        var sourceZone = TimeZoneInfo.FindSystemTimeZoneById(parsed.TzId!);
+        var instant = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(parsed.Value, DateTimeKind.Unspecified), sourceZone);
+        Assert.Equal(DateOnly.Parse(target), DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(instant, TimeZoneInfo.FindSystemTimeZoneById(localZone))));
+    }
+
+    [Fact]
+    public void MoveIntoDstGapIsRejectedClearly()
+    {
+        const string raw = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\nSUMMARY:a\r\nDUE;TZID=America/New_York:20260307T023000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        var item = TodoItem.Parse(new RemoteEventEntry("/a", "\"v1\"", raw));
+        var error = Assert.Throws<TodoMoveException>(() => item.MoveDue("a", "", new DateOnly(2026, 3, 8), TimeZoneInfo.FindSystemTimeZoneById("America/New_York")));
+        Assert.Contains("夏令时", error.Message);
+    }
+
     [Fact]
     public void UpdateRetainsUnrelatedPropertiesAndNestedAlarm()
     {

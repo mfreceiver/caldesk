@@ -382,9 +382,108 @@ def _cal_windows(drv: CalDeskVmDriver) -> list[dict]:
     return [w for w in drv.windows() if (w.get("Title") or "") in (WEEK_TITLE, MONTH_TITLE)]
 
 
+def _switch_workspace(drv: CalDeskVmDriver, *, compact: bool, timeout: float = 10, click: Any = None) -> dict:
+    """Switch forms only after checking the toggle, and prove the same sole HWND survived."""
+    windows = _cal_windows(drv)
+    _check(len(windows) == 1 and windows[0].get("Title") == WEEK_TITLE,
+           f"expected one CalDesk workspace before switching, got {windows}")
+    hwnd = int(windows[0]["Hwnd"])
+    before, after = ("收起", "展开") if compact else ("展开", "收起")
+    query = {"title": WEEK_TITLE, "exact_title": True, "automation_id": "WorkspaceToggle", "control_type": "Button"}
+    toggles = [item for item in drv.uia(**query) if item.get("rect") and not item.get("isOffscreen")]
+    _check(len(toggles) == 1 and toggles[0].get("name") == before,
+           f"workspace toggle must say {before!r} before switching: {toggles}")
+    if click is None:
+        drv.click_uia(f"切换工作区：{before}", **query)
+    else:
+        click(before)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        windows = _cal_windows(drv)
+        _check(len(windows) == 1 and windows[0].get("Title") == WEEK_TITLE and int(windows[0]["Hwnd"]) == hwnd,
+               f"workspace switching replaced or duplicated the main window: {windows}")
+        toggles = [item for item in drv.uia(**query) if item.get("rect") and not item.get("isOffscreen")]
+        if len(toggles) == 1 and toggles[0].get("name") == after:
+            return windows[0]
+        time.sleep(0.1)
+    raise ScenarioFailure(f"workspace toggle did not change to {after!r}: {toggles}")
+
+
 def _cal_visible(drv: CalDeskVmDriver) -> dict:
     titles = {(w.get("Title") or "") for w in _cal_windows(drv)}
     return {"week": WEEK_TITLE in titles, "month": MONTH_TITLE in titles}
+
+
+def _workspace_date_text(drv: CalDeskVmDriver) -> str:
+    items = [item for item in drv.uia(title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceDate", control_type="Button")
+             if item.get("rect") and not item.get("isOffscreen") and (item.get("name") or "").strip()]
+    _check(len(items) == 1, f"expected one visible workspace date button: {items}")
+    return items[0]["name"].strip()
+
+
+def _workspace_day_state(drv: CalDeskVmDriver) -> dict:
+    selected = re.fullmatch(r"(今天|选中) (\d{4}-\d{2}-\d{2})", _workspace_date_text(drv))
+    today_items = [item for item in drv.uia(title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceToday", control_type="Button")
+                   if item.get("rect") and not item.get("isOffscreen")]
+    _check(selected is not None and len(today_items) == 1, f"invalid workspace date controls: selected={selected}, today={today_items}")
+    today = re.fullmatch(r"回到今天 (\d{4}-\d{2}-\d{2})", (today_items[0].get("name") or "").strip())
+    _check(today is not None, f"invalid workspace today control: {today_items}")
+    selected_date = date.fromisoformat(selected.group(2))
+    today_date = date.fromisoformat(today.group(1))
+    _check((selected.group(1) == "今天") == (selected_date == today_date), "workspace selected date and today label disagree")
+    return {"selected": selected_date.isoformat(), "today": today_date.isoformat(), "following": selected_date == today_date}
+
+
+def _today_highlight_score(pixels: list[tuple[int, int, int]]) -> int:
+    _check(len(pixels) >= 16, f"not enough today-filter background pixels: {len(pixels)}")
+    buckets: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
+    for pixel in pixels:
+        buckets.setdefault(tuple(c // 4 for c in pixel), []).append(pixel)
+    dominant = max(buckets.values(), key=len)
+    return round(sum(pixel[2] - pixel[0] for pixel in dominant) / len(dominant))
+
+
+def _workspace_today_highlight(drv: CalDeskVmDriver) -> dict:
+    items = [item for item in drv.uia(title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceQuickToday", control_type="Button")
+             if item.get("rect") and not item.get("isOffscreen")]
+    _check(len(items) == 1, f"expected one visible today filter: {items}")
+    win, r = _week(drv), items[0]["rect"]
+    png = drv.shot("batch3-today-filter", title=WEEK_TITLE, exact_title=True)
+    x0 = int(r["x"] - win["Left"] + 5)
+    y0 = int(r["y"] - win["Top"] + r["height"] - 7)
+    x1 = int(r["x"] - win["Left"] + r["width"] - 5)
+    pixels = sample_region_rgb(png, x0, y0, x1, y0 + 3)
+    score = _today_highlight_score(pixels)
+    return {"blueScore": score, "active": score >= TODAY_CARD_MIN_BLUE}
+
+
+def _assert_workspace_today(drv: CalDeskVmDriver, expected: Any, *, wait_s: float = TODAY_CARD_STRICT_S, label: str = "") -> dict:
+    day = expected.date() if isinstance(expected, datetime) else expected
+    deadline = time.monotonic() + wait_s
+    while True:
+        state = _workspace_day_state(drv)
+        highlight = _workspace_today_highlight(drv)
+        evidence = {"state": state, "todayFilter": highlight}
+        if state["selected"] == day.isoformat() and state["today"] == day.isoformat() and state["following"] and highlight["active"]:
+            return evidence
+        if time.monotonic() >= deadline:
+            raise ScenarioFailure(f"workspace did not show and highlight today {day} ({label}): {evidence}")
+        time.sleep(0.5)
+
+
+def _wait_workspace_today(drv: CalDeskVmDriver, expected: Any, label: str) -> tuple[float | None, bool, dict]:
+    start = time.monotonic()
+    day = expected.date() if isinstance(expected, datetime) else expected
+    while time.monotonic() - start < DAY_CHANGE_WAIT_S:
+        state = _workspace_day_state(drv)
+        if state["selected"] == day.isoformat() and state["today"] == day.isoformat() and _workspace_today_highlight(drv)["active"]:
+            return round(time.monotonic() - start, 1), False, _assert_workspace_today(drv, expected, label=label)
+        time.sleep(2.0)
+    win = _week(drv)
+    _activate(drv, win["Hwnd"])
+    _req(drv, "key", {"combos": ["f5"], "hwnd": win["Hwnd"], "intervalMs": 50})
+    time.sleep(1.5)
+    return None, True, _assert_workspace_today(drv, expected, label=label)
 
 
 def _week(drv: CalDeskVmDriver) -> dict:
@@ -751,7 +850,7 @@ def _move_window_clear_of_blockers(drv: CalDeskVmDriver, title: str, keep_hwnds:
     if persist_via_drag:
         wins = [w for w in drv.windows(exact=True) if (w.get("Title") or "") == title]
         if wins:
-            sx, sy = _title_strip_point(wins[0])
+            sx, sy = _workspace_drag_point(drv, 0.5)
             _drag(drv, sx, sy, sx + 20, sy + 10)
 
 
@@ -777,6 +876,16 @@ def _click_button(drv: CalDeskVmDriver, title: str, name: str, timeout: float = 
         time.sleep(0.25)
     _check(bool(btn) and btn[0].get("rect"), f"'{name}' button not found on '{title}'")
     r = btn[0]["rect"]
+    data = _req(drv, "click", {"x": int(r["cx"]), "y": int(r["cy"]), "count": 1})
+    time.sleep(0.5)
+    return {"rect": r, "mode": str(data.get("mode") or ""), "foreground": data.get("foreground")}
+
+
+def _click_workspace_control(drv: CalDeskVmDriver, automation_id: str) -> dict:
+    buttons = [item for item in drv.uia(title=WEEK_TITLE, exact_title=True, automation_id=automation_id, control_type="Button")
+               if item.get("rect") and not item.get("isOffscreen")]
+    _check(len(buttons) == 1, f"expected one visible {automation_id} button: {buttons}")
+    r = buttons[0]["rect"]
     data = _req(drv, "click", {"x": int(r["cx"]), "y": int(r["cy"]), "count": 1})
     time.sleep(0.5)
     return {"rect": r, "mode": str(data.get("mode") or ""), "foreground": data.get("foreground")}
@@ -1780,6 +1889,18 @@ def _window_placement(drv: CalDeskVmDriver, hwnd: Any) -> dict:
     fields = _placement_fields(raw)
     _check(fields is not None, f"placement of window 0x{int(hwnd):X} is unreadable: {raw!r}")
     return fields
+
+
+def _verify_expanded_restart(drv: CalDeskVmDriver) -> None:
+    toggles = drv.uia_wait("重启后的工作区切换按钮", title=WEEK_TITLE, exact_title=True,
+                           automation_id="WorkspaceToggle", control_type="Button")
+    _check(len(toggles) == 1 and toggles[0].get("name") == "收起", f"expanded workspace not restored after restart: {toggles}")
+
+
+def _assert_workspace_maximized(drv: CalDeskVmDriver, expected: bool) -> dict:
+    placement = _window_placement(drv, _week(drv)["Hwnd"])
+    _check(placement["showCmd"] == (3 if expected else 1), f"workspace maximize state should be {expected}: {placement}")
+    return placement
 
 
 def _placement_matches(expected: dict, observed: dict, *, tol: int = 2) -> bool:
@@ -3159,6 +3280,16 @@ def _set_window_mode(drv: CalDeskVmDriver, mode_label: str) -> None:
 
 
 # ---- Window geometry / drag helpers ----
+
+
+def _workspace_drag_point(drv: CalDeskVmDriver, fraction: float) -> tuple[int, int]:
+    items = [item for item in drv.uia(title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceDragArea")
+             if item.get("rect") and not item.get("isOffscreen")]
+    _check(len(items) == 1, f"expected one visible workspace drag area: {items}")
+    r = items[0]["rect"]
+    _check(r.get("width", 0) >= 8 and r.get("height", 0) >= 8 and 0 < fraction < 1,
+           f"invalid workspace drag rectangle or fraction: {r}, {fraction}")
+    return int(r["x"] + r["width"] * fraction), int(r["y"] + r["height"] / 2)
 
 
 def _frame(w: dict) -> tuple[int, int, int, int]:
@@ -4891,6 +5022,7 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
 
         # ---------------------------------------------------------------- account for sync-dependent checks
         drv.launch_and_wait(on_launch=_on_caldesk_launch, on_pending_launch=_on_pending_caldesk)
+        _workspace_drag_point(drv, 0.25)  # Validate the title bar before configuring the test account.
         drv.click_tray_menu(SETTINGS_TITLE)
         drv.wait_window_open(SETTINGS_TITLE, timeout=12)
         drv.paste_into_uia("服务器地址", srv.base_url, title=SETTINGS_TITLE, name="服务器地址", control_type="Edit")
@@ -5064,7 +5196,7 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             # 不抢焦点：按钮、滚动、月视图、托盘显示/隐藏、桌面模式启动都不得夺走 Notepad 的前台。
             # Every operation gets its OWN verdict from foreground samples taken BEFORE any re-activation; the tool's
             # re-activation of Notepad is a diagnostic that only ever follows a recorded verdict.
-            today_click = _click_button(drv, WEEK_TITLE, "今天")
+            today_click = _click_workspace_control(drv, "WorkspaceToday")
             focus_proof: dict[str, Any] = {
                 "inputLanguage": input_lang,
                 "typedAbc": typed,
@@ -5128,7 +5260,7 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             focus_proof["clickToday"] = expect_notepad("click 今天 (desktop mode)", initial_fg=today_click.get("foreground"))
             focus_proof["clickToday"]["mode"] = today_click.get("mode")
 
-            header_before = _week_header_texts(drv)
+            header_before = _workspace_date_text(drv)
             hide_trace, hide_hooks = tray_foreground_trace()
             drv.click_tray_menu("显示／隐藏日历", **hide_hooks)
             vis_hidden = _cal_visible(drv)
@@ -5138,29 +5270,28 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             drv.click_tray_menu("显示／隐藏日历", **show_hooks)
             _check(_cal_visible(drv)["week"], "tray 显示／隐藏日历 did not re-show the Week window")
             focus_proof["afterShow"] = expect_notepad("tray show (desktop mode)", tray=True, trace=show_trace)
-            for label, needle in (("下一周", "下一周"), ("回到今天", "今天")):
-                click = _click_button(drv, WEEK_TITLE, needle)
+            for label, control in (("下一期", "WorkspaceNext"), ("回到今天", "WorkspaceToday")):
+                click = _click_workspace_control(drv, control)
                 focus_proof[f"click{label}"] = expect_notepad(f"click {label} (desktop mode)", initial_fg=click.get("foreground"))
                 focus_proof[f"click{label}"]["mode"] = click.get("mode")
-            header_after = _week_header_texts(drv)
-            _check(header_after == header_before, f"week header should return to today after 今天: {header_before} -> {header_after}")
+            header_after = _workspace_date_text(drv)
+            _check(header_after == header_before, f"workspace date should return to today after 今天: {header_before} -> {header_after}")
             scroll_pt = _header_band_point(drv, _week(drv))
             scroll_res = _req(drv, "scroll", {"x": scroll_pt[0], "y": scroll_pt[1] + 200, "amount": -2})
             scroll_mode = str(scroll_res.get("mode") or "")
             focus_proof["afterScroll"] = expect_notepad("scroll Week window (desktop mode)", initial_fg=scroll_res.get("foreground"))
             focus_proof["afterScroll"]["mode"] = scroll_mode
-            month_click = _click_button(drv, WEEK_TITLE, "切换至月视图")
-            drv.wait_exact_window_open(MONTH_TITLE, timeout=10)
-            month = _month(drv)
-            month_brief = _window_brief(month)
-            _check(month_brief["noActivate"] and month_brief["toolWindow"], f"Month window flags in desktop mode wrong: {month_brief}")
-            focus_proof["afterOpenMonth"] = expect_notepad("open Month view (desktop mode)", initial_fg=month_click.get("foreground"))
-            focus_proof["afterOpenMonth"]["mode"] = month_click.get("mode")
-            _move_window_clear_of_blockers(drv, MONTH_TITLE, {int(pad["hwnd"])}, persist_via_drag=False)
-            week_click = _click_button(drv, MONTH_TITLE, "切换至周视图")
-            drv.wait_exact_window_open(WEEK_TITLE, timeout=10)
-            _week(drv)
-            focus_proof["afterBackToWeek"] = expect_notepad("back to Week view (desktop mode)", initial_fg=week_click.get("foreground"))
+            switch_clicks: list[dict] = []
+            expanded = _switch_workspace(drv, compact=False, click=lambda name: switch_clicks.append(_click_button(drv, WEEK_TITLE, name)))
+            expanded_brief = _window_brief(expanded)
+            _check(not expanded_brief["noActivate"], f"expanded workspace must be activatable: {expanded_brief}")
+            focus_proof["expandedForeground"] = _assert_foreground(drv, "CalDesk", "expand workspace in desktop mode")
+            _check(int(focus_proof["expandedForeground"]["hwnd"] or 0) == int(expanded["Hwnd"]), "expanded workspace did not own foreground")
+            _switch_workspace(drv, compact=True, click=lambda name: switch_clicks.append(_click_button(drv, WEEK_TITLE, name)))
+            compact_brief = _window_brief(_week(drv))
+            _check(compact_brief["noActivate"] and compact_brief["toolWindow"], f"compact desktop flags not restored: {compact_brief}")
+            focus_proof["workspaceSwitchClicks"] = switch_clicks
+            focus_proof["afterCompact"] = expect_notepad("collapse workspace (desktop mode)", settle=0.5)
 
             # 桌面模式下的启动也不得抢前台
             _check(_stop_owned_caldesk(), "unexpected external CalDesk process still running before desktop-mode restart")
@@ -5303,23 +5434,23 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         # ---------------------------------------------------------------- 4. 拖拽区域 / 锁定位置 / 缩放持久化
         drag_ev: dict[str, Any] = {}
         w0 = _week(drv)
-        x0, y0 = _title_strip_point(w0)
+        x0, y0 = _workspace_drag_point(drv, 0.25)
         drag_ev["titleStrip"] = {"mode": _drag(drv, x0, y0, x0 + 80, y0 + 50)["mode"], **_assert_moved(w0, _week(drv), 60, 30, "TitleStrip drag")}
         w1 = _week(drv)
-        hx, hy = _header_band_point(drv, w1)
+        hx, hy = _workspace_drag_point(drv, 0.75)
         header_drag = _drag(drv, hx, hy, hx + 70, hy + 40)
         drag_ev["headerBand"] = {"point": [hx, hy], "mode": header_drag["mode"], **_assert_moved(w1, _week(drv), 40, 20, "HeaderBand drag")}
         w2 = _week(drv)
-        today_btn = drv.uia(title=WEEK_TITLE, exact_title=True, name="今天", control_type="Button", exact=True)
+        today_btn = drv.uia(title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceToday", control_type="Button")
         _check(bool(today_btn) and today_btn[0].get("rect"), "'今天' button not found")
         tr = today_btn[0]["rect"]
         btn_drag = _drag(drv, tr["cx"], tr["cy"], tr["cx"] + 70, tr["cy"] + 40)
         drag_ev["todayButton"] = {"mode": btn_drag["mode"], **_assert_same_rect(w2, _week(drv), "drag on 今天 button must not move the window")}
         drv.shot("batch3-drag-normal", title=WEEK_TITLE, exact_title=True)
         record(
-            "拖拽区域（TitleStrip / HeaderBand / 按钮）",
+            "拖拽区域（标题栏两点 / 按钮）",
             "PASS",
-            f"TitleStrip 拖动移动 ({drag_ev['titleStrip']['dx']},{drag_ev['titleStrip']['dy']})；HeaderBand 拖动移动 "
+            f"标题栏左侧拖动移动 ({drag_ev['titleStrip']['dx']},{drag_ev['titleStrip']['dy']})；右侧拖动移动 "
             f"({drag_ev['headerBand']['dx']},{drag_ev['headerBand']['dy']})；在「今天」按钮上拖动窗口不动",
             **drag_ev,
         )
@@ -5329,37 +5460,34 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         prev_lock = _set_checkbox(drv, "锁定位置", True)
         _settings_save(drv)
         locked = _week(drv)
-        lx, ly = _title_strip_point(locked)
+        lx, ly = _workspace_drag_point(drv, 0.25)
         lock_drag = _drag(drv, lx, ly, lx + 90, ly + 60)
         lock_ev: dict[str, Any] = {"previousState": prev_lock, "dragMode": lock_drag["mode"], "dragWhileLocked": _assert_same_rect(locked, _week(drv), "locked window must not move")}
-        # The grey HeaderBand is the second implementation of the same lock rule: a regression that leaves only the
-        # TitleStrip locked must fail here, not pass because the TitleStrip alone was dragged.
-        bhx0, bhy0 = _header_band_point(drv, locked)
+        # Exercise a second point of the new single drag area while locked.
+        bhx0, bhy0 = _workspace_drag_point(drv, 0.75)
         band_drag = _drag(drv, bhx0, bhy0, bhx0 + 70, bhy0 + 40)
         lock_ev["headerBandDragMode"] = band_drag["mode"]
         lock_ev["headerBandDragWhileLocked"] = _assert_same_rect(locked, _week(drv), "locked window must not move when the HeaderBand (grey band) is dragged")
-        header_locked0 = _week_header_texts(drv)
-        nxt = drv.uia(title=WEEK_TITLE, exact_title=True, name="下一周", control_type="Button", exact=True)
-        _check(bool(nxt) and nxt[0].get("rect"), "'下一周' button not found while locked")
-        drv.click_uia("下一周", title=WEEK_TITLE, exact_title=True, name="下一周", control_type="Button", exact=True)
-        _check(_week_header_texts(drv) != header_locked0, "navigation button unusable while position is locked")
-        drv.click_uia("今天", title=WEEK_TITLE, exact_title=True, name="今天", control_type="Button", exact=True)
-        _check(_week_header_texts(drv) == header_locked0, "今天 did not restore the current week while locked")
+        header_locked0 = _workspace_date_text(drv)
+        drv.click_uia("下一期", title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceNext", control_type="Button")
+        _check(_workspace_date_text(drv) != header_locked0, "navigation button unusable while position is locked")
+        drv.click_uia("今天", title=WEEK_TITLE, exact_title=True, automation_id="WorkspaceToday", control_type="Button")
+        _check(_workspace_date_text(drv) == header_locked0, "今天 did not restore the current date while locked")
         lock_ev["resizeWhileLocked"] = _resize_window(drv, _week(drv), 60, 80, "resize while position is locked")
         # After the resize the TitleStrip moved with the window: hover its current position.
-        lx, ly = _title_strip_point(_week(drv))
+        lx, ly = _workspace_drag_point(drv, 0.25)
         hover = _wait_locked_tooltip(drv, (lx, ly))
         hits = hover["hits"]
         lock_ev["tooltipHits"] = hits
         lock_ev["hoverMode"] = hover["mode"]
         title_status = "PASS" if hits else ("WARN" if hover["mode"] == "post" else "FAIL")
         _check(title_status != "FAIL", f"'{LOCKED_HINT}' tooltip not observed after hovering the locked TitleStrip (mode={lock_ev['hoverMode']!r})")
-        # The grey HeaderBand carries the same hint. Let the TitleStrip tooltip disappear first, then hover the band:
+        # The second point carries the same hint. Let the first tooltip disappear before hovering it:
         # a hit recorded now can only come from the band under the cursor.
         locked_now = _week(drv)
         fl, ft, fw, fh = _frame(locked_now)
         lock_ev["titleTooltipGone"] = _wait_tooltip_gone(drv, (fl - 30 if fl >= 30 else fl + fw + 30, ft + fh // 2))
-        bhx, bhy = _header_band_point(drv, locked_now)
+        bhx, bhy = _workspace_drag_point(drv, 0.75)
         band_hover = _wait_locked_tooltip(drv, (bhx, bhy))
         band_hits = band_hover["hits"]
         band_status = "PASS" if band_hits else ("WARN" if band_hover["mode"] == "post" else "FAIL")
@@ -5372,55 +5500,48 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         record(
             "锁定位置",
             tooltip_status,
-            (f"锁定后 TitleStrip 与灰带（HeaderBand）拖动均不动、导航/缩放仍可用；提示 {LOCKED_HINT!r} 在两处都已出现 "
+            (f"锁定后标题栏两点拖动均不动、导航/缩放仍可用；提示 {LOCKED_HINT!r} 在两处都已出现 "
              f"({hits[0] if hits else ''}; {band_hits[0] if band_hits else ''})" if both
-             else "锁定后 TitleStrip 与灰带（HeaderBand）拖动均不动、导航/缩放仍可用；post 模式无真实光标，无法悬停验证提示"),
+             else "锁定后标题栏两点拖动均不动、导航/缩放仍可用；post 模式无真实光标，无法悬停验证提示"),
             **lock_ev,
         )
         _open_settings(drv)
         _set_checkbox(drv, "锁定位置", False)
         _settings_save(drv)
         unlocked = _week(drv)
-        ux, uy = _title_strip_point(unlocked)
+        ux, uy = _workspace_drag_point(drv, 0.25)
         _drag(drv, ux, uy, ux - 50, uy - 30)
         unlocked_ev = _assert_moved(unlocked, _week(drv), 30, 15, "unlocked TitleStrip drag")
 
-        # 尺寸跨 周↔月 与重启持久。周窗、月窗各持独立几何（AppSettings），所以各验各的：月窗先改一次尺寸，
-        # 否则"保持"没有可区分的前后态。
+        # 同一窗口的两种形态各持独立几何，综合形态先改尺寸以区分前后态。
         size0 = _week(drv)
-        _click_button(drv, WEEK_TITLE, "切换至月视图")
-        drv.wait_exact_window_open(MONTH_TITLE, timeout=10)
-        month_resize = _resize_window(drv, _month(drv), 60, 50, "resize Month window", read=_month)
-        month0 = _month(drv)
-        _click_button(drv, MONTH_TITLE, "切换至周视图")
-        drv.wait_exact_window_open(WEEK_TITLE, timeout=10)
+        _switch_workspace(drv, compact=False)
+        month_resize = _resize_window(drv, _week(drv), 60, 50, "resize expanded workspace")
+        month0 = _week(drv)
+        _switch_workspace(drv, compact=True)
         week_again = _week(drv)
-        persist_roundtrip = _assert_same_rect(size0, week_again, "Week window geometry must survive Week↔Month", tol=3)
-        _click_button(drv, WEEK_TITLE, "切换至月视图")
-        drv.wait_exact_window_open(MONTH_TITLE, timeout=10)
-        month_again = _month(drv)
-        month_roundtrip = _assert_same_rect(month0, month_again, "Month window geometry must survive Month↔Week", tol=3)
-        _click_button(drv, MONTH_TITLE, "切换至周视图")
-        drv.wait_exact_window_open(WEEK_TITLE, timeout=10)
-        week_after_month0 = _assert_same_rect(size0, _week(drv), "Week window geometry must not inherit the Month window's", tol=3)
+        persist_roundtrip = _assert_same_rect(size0, week_again, "compact geometry must survive switching", tol=3)
+        _switch_workspace(drv, compact=False)
+        month_again = _week(drv)
+        month_roundtrip = _assert_same_rect(month0, month_again, "expanded geometry must survive switching", tol=3)
+        _switch_workspace(drv, compact=True)
+        week_after_month0 = _assert_same_rect(size0, _week(drv), "compact geometry must not inherit expanded geometry", tol=3)
         time.sleep(1.0)
         _check(_stop_owned_caldesk(), "unexpected external CalDesk process still running before geometry restart")
         drv.launch_and_wait(on_launch=_on_caldesk_launch, on_pending_launch=_on_pending_caldesk)
         week_restart = _week(drv)
-        persist_restart = _assert_same_rect(size0, week_restart, "Week window geometry must persist across restart", tol=4)
-        _click_button(drv, WEEK_TITLE, "切换至月视图")
-        drv.wait_exact_window_open(MONTH_TITLE, timeout=10)
-        month_restart = _month(drv)
-        month_persist_restart = _assert_same_rect(month0, month_restart, "Month window geometry must persist across restart", tol=4)
-        _click_button(drv, MONTH_TITLE, "切换至周视图")
-        drv.wait_exact_window_open(WEEK_TITLE, timeout=10)
+        persist_restart = _assert_same_rect(size0, week_restart, "compact geometry must persist across restart", tol=4)
+        _switch_workspace(drv, compact=False)
+        month_restart = _week(drv)
+        month_persist_restart = _assert_same_rect(month0, month_restart, "expanded geometry must persist across restart", tol=4)
+        _switch_workspace(drv, compact=True)
         week_after_month = _week(drv)
-        _assert_same_rect(size0, week_after_month, "Week window geometry must not change after the Month window was shown", tol=3)
+        _assert_same_rect(size0, week_after_month, "compact geometry must not change after expanded workspace was shown", tol=3)
         record(
             "解锁与尺寸/位置持久化",
             "PASS",
-            f"解锁后可再次拖动 ({unlocked_ev['dx']},{unlocked_ev['dy']})；周窗 {size0['Width']}x{size0['Height']}@({size0['Left']},{size0['Top']}) 与月窗 "
-            f"{month0['Width']}x{month0['Height']}@({month0['Left']},{month0['Top']}) 各自跨周↔月与重启后保持",
+            f"解锁后可再次拖动 ({unlocked_ev['dx']},{unlocked_ev['dy']})；精简 {size0['Width']}x{size0['Height']}@({size0['Left']},{size0['Top']}) 与综合 "
+            f"{month0['Width']}x{month0['Height']}@({month0['Left']},{month0['Top']}) 各自跨形态切换与重启后保持",
             unlockedDrag=unlocked_ev,
             before={"left": size0["Left"], "top": size0["Top"], "width": size0["Width"], "height": size0["Height"]},
             afterWeekMonth=persist_roundtrip,
@@ -5434,6 +5555,31 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             monthRestarted={"left": month_restart["Left"], "top": month_restart["Top"], "width": month_restart["Width"], "height": month_restart["Height"]},
             restartedMode=_window_brief(week_restart),
         )
+
+        # Maximize the expanded form only after the ordinary-geometry checks have finished.
+        # Leave it maximized during restart, then restore its normal rectangle before proceeding.
+        _switch_workspace(drv, compact=False)
+        normal_placement = _assert_workspace_maximized(drv, False)
+        _click_workspace_control(drv, "WorkspaceMaximize")
+        maximized = _assert_workspace_maximized(drv, True)
+        _switch_workspace(drv, compact=True)
+        compact_after_maximize = _assert_same_rect(size0, _week(drv), "maximizing expanded workspace must not alter compact geometry", tol=4)
+        _switch_workspace(drv, compact=False)
+        maximized_after_switch = _assert_workspace_maximized(drv, True)
+        _check(_stop_owned_caldesk(), "unexpected external CalDesk process still running before maximize restart")
+        drv.launch_and_wait(on_launch=_on_caldesk_launch, on_pending_launch=_on_pending_caldesk)
+        _verify_expanded_restart(drv)
+        maximized_after_restart = _assert_workspace_maximized(drv, True)
+        _click_workspace_control(drv, "WorkspaceMaximize")
+        restored_placement = _assert_workspace_maximized(drv, False)
+        restored_geometry = _assert_same_rect(month0, _week(drv), "expanded normal geometry must survive maximize and restart", tol=4)
+        _switch_workspace(drv, compact=True)
+        compact_after_restore = _assert_same_rect(size0, _week(drv), "compact geometry must survive expanded maximize and restart", tol=4)
+        steps[-1].evidence["maximize"] = {
+            "normalPlacement": normal_placement, "maximized": maximized, "maximizedAfterSwitch": maximized_after_switch,
+            "maximizedAfterRestart": maximized_after_restart, "restoredPlacement": restored_placement,
+            "restoredGeometry": restored_geometry, "compactAfterMaximize": compact_after_maximize, "compactAfterRestore": compact_after_restore,
+        }
 
         # ---------------------------------------------------------------- 5. 主题与字号
         theme_ev: dict[str, Any] = {}
@@ -5525,66 +5671,29 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             **theme_ev,
         )
 
-        # 字号 S → M → L → S（月视图布局度量，底部详情高度随 FontBody 立即重算）
-        _click_button(drv, WEEK_TITLE, "切换至月视图")
-        drv.wait_exact_window_open(MONTH_TITLE, timeout=10)
+        # Measure the same seeded event in the compact workspace at each tier.
+        # The former month-window bottom detail panel no longer exists.
         _open_settings(drv)
         font_ev: dict[str, Any] = {}
         keys = {FONT_SMALL: "small", FONT_MEDIUM: "medium", FONT_LARGE: "large"}
         for label in (FONT_SMALL, FONT_MEDIUM, FONT_LARGE, FONT_SMALL):
             _settings_click(drv, label, "RadioButton")
             time.sleep(1.2)
-            metrics = _month_metrics(drv)
             key = keys[label] if keys[label] not in font_ev else "smallAgain"
-            drv.shot(f"batch3-font-{key}", title=MONTH_TITLE, exact_title=True)
-            font_ev[key] = metrics
+            font_ev[key] = _workspace_font_metrics(drv)
+            drv.shot(f"batch3-font-{key}", title=WEEK_TITLE, exact_title=True)
         _close_dialog(drv, SETTINGS_TITLE)
-        m_small, m_medium, m_large, m_small2 = font_ev["small"], font_ev["medium"], font_ev["large"], font_ev["smallAgain"]
-        # C4.2 VM 上的 UIA 度量只能证明**文本层面**的事实，这条记录也只声明这么多：
-        #   · 底部详情区文本高度 S<M<L 严格递增，回到 S 后恢复原值；
-        #   · 详情面板高度随档位重算（三档不全相同），回到 S 后恢复原值；
-        #   · 月窗口可见文本高度总和 S<M<L 严格递增（内容相关，只用来证明"档位确实改变了排版"）。
-        # 字号对大号日期数字、单元格尺寸的精确效果由无头测试覆盖：
-        # tests/CalDesk.App.Tests/CalendarWindowTests.cs :: ShownWindows_FollowLightDarkAndFontSizes、
-        # MonthWindow_RecomputesLimitsWhenTheMonthChanges。"bigTextH" 只是"≥22px 文本"的中位高度，并不特指大号日期数字
-        # （上轮实测 S=31 / M=34 / L=31，非单调），只留档、不作断言。
-        sum_monotone = m_small["textHeightSum"] < m_medium["textHeightSum"] < m_large["textHeightSum"]
-        detail_monotone = bool(m_small["detailTextH"] and m_large["detailTextH"]) and m_small["detailTextH"] < m_medium["detailTextH"] < m_large["detailTextH"]
-        panel_recomputed = len({m_small["detailPanelH"], m_medium["detailPanelH"], m_large["detailPanelH"]}) > 1
-        detail_restored = (
-            abs(m_small2["detailTextH"] - m_small["detailTextH"]) <= 1.0
-            and abs(m_small2["detailPanelH"] - m_small["detailPanelH"]) <= 2
-        )
-        _check(detail_monotone, f"detail text height did not strictly increase S<M<L: {m_small['detailTextH']} / {m_medium['detailTextH']} / {m_large['detailTextH']}")
-        _check(sum_monotone, f"text height sum on the Month window did not strictly increase S<M<L: {m_small['textHeightSum']} / {m_medium['textHeightSum']} / {m_large['textHeightSum']}")
-        _check(
-            panel_recomputed and detail_restored,
-            f"bottom detail panel must be recomputed per tier and restored on return to S: {m_small} -> {m_medium} -> {m_large} -> {m_small2}",
-        )
-        sum_restored = abs(m_small2["textHeightSum"] - m_small["textHeightSum"]) <= 2
+        small, medium, large, small_again = (font_ev[key] for key in ("small", "medium", "large", "smallAgain"))
+        _check(small["seedTextH"] < medium["seedTextH"] < large["seedTextH"], f"seed event text did not grow S<M<L: {font_ev}")
+        _check(small["textHeightSum"] < medium["textHeightSum"] < large["textHeightSum"], f"visible text height sum did not grow S<M<L: {font_ev}")
+        _check(abs(small_again["seedTextH"] - small["seedTextH"]) <= 1, f"seed event text did not return to S: {font_ev}")
+        _check(abs(small_again["textHeightSum"] - small["textHeightSum"]) <= 2, f"visible text heights did not return to S: {font_ev}")
         record(
-            "字号（小（S） / 中（M） / 大（L））",
-            "PASS",
-            f"仅文本层面（VM UIA 度量）：详情区文本高度 S={m_small['detailTextH']} → M={m_medium['detailTextH']} → L={m_large['detailTextH']} 严格递增，"
-            f"回到 S 恢复为 {m_small2['detailTextH']}；详情面板高度 {m_small['detailPanelH']} → {m_medium['detailPanelH']} → {m_large['detailPanelH']} → {m_small2['detailPanelH']}"
-            f"（逐档重算，回到 S 恢复）；可见文本高度总和 {m_small['textHeightSum']} → {m_medium['textHeightSum']} → {m_large['textHeightSum']}"
-            f"（回到 S 后 {m_small2['textHeightSum']}{'，恢复' if sum_restored else '，未恢复（内容相关，不作声明）'}）；"
-            f"字号对日期数字/单元格尺寸的精确效果见 CalendarWindowTests.ShownWindows_FollowLightDarkAndFontSizes",
-            scope="textOnly",
-            detailTextStrictlyIncreasing=detail_monotone,
-            detailPanelRecomputed=panel_recomputed,
-            detailRestored=detail_restored,
-            textHeightSumStrictlyIncreasing=sum_monotone,
-            textHeightSumRestored=sum_restored,
-            bigTextHIsNotTheDateNumber=True,
-            coveredPreciselyBy=[
-                "tests/CalDesk.App.Tests/CalendarWindowTests.cs::ShownWindows_FollowLightDarkAndFontSizes",
-                "tests/CalDesk.App.Tests/CalendarWindowTests.cs::MonthWindow_RecomputesLimitsWhenTheMonthChanges",
-            ],
-            **font_ev,
+            "字号（小（S） / 中（M） / 大（L））", "PASS",
+            f"同一日程文本高度 {small['seedTextH']} → {medium['seedTextH']} → {large['seedTextH']}，回到 S 为 {small_again['seedTextH']}；"
+            f"可见文本高度总和 {small['textHeightSum']} → {medium['textHeightSum']} → {large['textHeightSum']}，回到 S 为 {small_again['textHeightSum']}",
+            scope="visible workspace text", **font_ev,
         )
-        _click_button(drv, MONTH_TITLE, "切换至周视图")
-        _week(drv)
 
         # ---------------------------------------------------------------- 6. 托盘
         # Visibility is recorded as a timeline (every V<->H flip of the Week window) while each click lands: a state read
@@ -5963,7 +6072,11 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         try:
             _minimize_desktop_blockers(drv, {int(_week(drv)["Hwnd"])}, minimized_blockers)
             _move_window_clear_of_blockers(drv, WEEK_TITLE, set(), persist_via_drag=False)
-            header_tz0 = _week_header_texts(drv)
+            _click_workspace_control(drv, "WorkspaceQuickToday")
+            # Hover styling must not be mistaken for the selected filter's background.
+            pointer_x, pointer_y = _workspace_drag_point(drv, 0.5)
+            _req(drv, "move", {"x": pointer_x, "y": pointer_y})
+            header_tz0 = _workspace_day_state(drv)
             ps_before_tz = _ps_list(drv)
             _check(len(ps_before_tz) == 1 and ps_before_tz[0].get("responding"), f"expected exactly one responding CalDesk before the timezone switch: {ps_before_tz}")
             ps_tz0 = ps_before_tz[0]
@@ -5976,13 +6089,13 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             ps_tz1 = _ps_list(drv)
             _check(len(ps_tz1) == 1 and ps_tz1[0].get("responding"), f"CalDesk not responding after timezone switch: {ps_tz1}")
             _check(ps_tz1[0].get("id") == ps_tz0.get("id"), "CalDesk process restarted itself after the timezone switch")
-            header_tz1 = _week_header_texts(drv)
+            header_tz1 = _workspace_day_state(drv)
             _check(bool(header_tz1), "Week window shows no header text after the timezone switch")
             tokyo_today = drv.guest_today()
-            shows_today = _week_header_follows(tokyo_today, header_tz1, header_tz0) and _week_today_card_sample(drv).get("day") == tokyo_today.day
+            shows_today = header_tz1["selected"] == tokyo_today.date().isoformat() and header_tz1["today"] == tokyo_today.date().isoformat() and _workspace_today_highlight(drv)["active"]
             # F5 之后必须就是 Tokyo 的今天：后面 7b 从这一周出发进入历史周，这里不能用一个"带 WARN 的通过"蒙过去
             if not shows_today:
-                _assert_week_shows_today(drv, tokyo_today, previous_header=header_tz0, label="7a Tokyo F5")
+                _assert_workspace_today(drv, tokyo_today, label="7a Tokyo F5")
             drv.shot("batch3-timezone-tokyo", title=WEEK_TITLE, exact_title=True)
             tz_crash_mid = _check_crashes(drv, run_started_utc, baseline_wer)
 
@@ -5993,67 +6106,61 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             day_tz = _pick_day_change_tz(drv, vm, app_today)
             new_today = day_tz["newDate"]
             _activate(drv, _week(drv)["Hwnd"])
-            _click_button(drv, WEEK_TITLE, "上一周")
-            browsed_before = _week_header_texts(drv)
-            _check(bool(browsed_before) and not _week_shows(app_today, browsed_before), f"上一周 did not leave the current week before the date change: {browsed_before}")
+            _click_workspace_control(drv, "WorkspacePrev")
+            browsed_before = _workspace_day_state(drv)
+            _check(browsed_before["selected"] != app_today.date().isoformat() and not _workspace_today_highlight(drv)["active"], f"previous date remained today: {browsed_before}")
             _set_guest_tz(drv, vm, day_tz["id"])
             t_switch = time.monotonic()
-            browsed_samples: list[list[str]] = []
+            browsed_samples: list[dict] = []
             while True:
-                browsed_samples.append(_week_header_texts(drv))
+                browsed_samples.append(_workspace_day_state(drv))
                 if time.monotonic() - t_switch >= DAY_CHANGE_WAIT_S:
                     break
                 time.sleep(2.0)
-            moved = [s for s in browsed_samples if [t.strip() for t in s] != [t.strip() for t in browsed_before]]
+            moved = [s for s in browsed_samples if s["selected"] != browsed_before["selected"]]
             _check(not moved, f"the date change (-> {day_tz['id']}) moved the browsed historical week {browsed_before} -> {moved[:3]}")
+            _check(browsed_samples[-1]["today"] == new_today.date().isoformat(), f"today did not update while browsing: {browsed_samples[-1]}")
             drv.shot("batch3-day-change-browsed", title=WEEK_TITLE, exact_title=True)
             # 「今天」：自切换以来没有发过 F5；按钮应直达新日期所在周
             _activate(drv, _week(drv)["Hwnd"])
-            _click_button(drv, WEEK_TITLE, "今天")
-            today_btn_evidence = _assert_week_shows_today(
-                drv, new_today, previous_header=browsed_before, wait_s=TODAY_CARD_STRICT_S, label="7b 今天 button"
-            )
+            _click_workspace_control(drv, "WorkspaceToday")
+            today_btn_evidence = _assert_workspace_today(drv, new_today, label="7b 今天 button")
 
             # 7c. 还原时区：停在今天所在周、不发任何输入，「今天」必须自行跟上（需求：手动改时区后"今天"更新）。
             # 需要 F5 才更新的方向不记"自动"，而是失败。
-            header_before_restore = _week_header_texts(drv)
             _set_guest_tz(drv, vm, orig_tz)
             restored_today = drv.guest_today()
             restored_is_date_change = restored_today.date() != new_today.date()
-            restored_auto_s, restore_via_f5, restored_evidence = _wait_today_follows(drv, restored_today, header_before_restore, "7c restored timezone")
+            restored_auto_s, restore_via_f5, restored_evidence = _wait_workspace_today(drv, restored_today, "7c restored timezone")
             ps_tz2 = _ps_list(drv)
             _check(len(ps_tz2) == 1 and ps_tz2[0].get("responding") and ps_tz2[0].get("id") == ps_tz0.get("id"), f"CalDesk not healthy after the timezone restore: {ps_tz2}")
             _check(not restore_via_f5, f"今天 did not follow the timezone restore ({day_tz['id']} -> {orig_tz}) within {DAY_CHANGE_WAIT_S}s without F5")
 
             # 7d. 来程方向同样要有"无输入自动跟随"的直接证据：从今天所在周切到另一个日期不同的时区（保证日期变化）
             day_tz2 = _pick_day_change_tz(drv, vm, restored_today)
-            header_before_second = _week_header_texts(drv)
             _set_guest_tz(drv, vm, day_tz2["id"])
-            auto_after_s, via_f5, day_change_evidence = _wait_today_follows(drv, day_tz2["newDate"], header_before_second, "7d day change")
+            auto_after_s, via_f5, day_change_evidence = _wait_workspace_today(drv, day_tz2["newDate"], "7d day change")
             _check(not via_f5, f"今天 did not follow the date change (-> {day_tz2['id']}) within {DAY_CHANGE_WAIT_S}s without F5")
             drv.shot("batch3-day-change", title=WEEK_TITLE, exact_title=True)
 
             # 7e. 还原到原时区：同样必须自动跟随；之后窗口停在真实的今天
-            header_before_final = _week_header_texts(drv)
             _set_guest_tz(drv, vm, orig_tz)
             final_today = drv.guest_today()
-            final_auto_s, final_via_f5, final_evidence = _wait_today_follows(drv, final_today, header_before_final, "7e final restore")
+            final_auto_s, final_via_f5, final_evidence = _wait_workspace_today(drv, final_today, "7e final restore")
             _check(not final_via_f5, f"今天 did not follow the final timezone restore (-> {orig_tz}) within {DAY_CHANGE_WAIT_S}s without F5")
             # 历史周保持浏览位置：停在历史周时刷新（F5）不得跳回今天
             _activate(drv, _week(drv)["Hwnd"])
-            _click_button(drv, WEEK_TITLE, "上一周")
-            browsed = _week_header_texts(drv)
-            _check(not _week_shows(final_today, browsed), f"上一周 did not leave the current week: {browsed}")
+            _click_workspace_control(drv, "WorkspacePrev")
+            browsed = _workspace_day_state(drv)
+            _check(browsed["selected"] != final_today.date().isoformat(), f"previous date did not leave today: {browsed}")
             week = _week(drv)
             _activate(drv, week["Hwnd"])
             _req(drv, "key", {"combos": ["f5"], "hwnd": week["Hwnd"], "intervalMs": 50})
             time.sleep(1.5)
-            _check(_week_header_texts(drv) == browsed, f"historical week lost its browse position on refresh: {browsed} -> {_week_header_texts(drv)}")
+            _check(_workspace_day_state(drv) == browsed, f"historical date lost its browse position on refresh: {browsed} -> {_workspace_day_state(drv)}")
             _activate(drv, _week(drv)["Hwnd"])
-            _click_button(drv, WEEK_TITLE, "今天")
-            today_btn_after_f5_evidence = _assert_week_shows_today(
-                drv, final_today, previous_header=browsed, wait_s=TODAY_CARD_STRICT_S, label="7e 今天 button"
-            )
+            _click_workspace_control(drv, "WorkspaceToday")
+            today_btn_after_f5_evidence = _assert_workspace_today(drv, final_today, label="7e 今天 button")
             ps_day = _ps_list(drv)
             _check(len(ps_day) == 1 and ps_day[0].get("responding") and ps_day[0].get("id") == ps_tz0.get("id"), f"CalDesk not healthy after the date changes: {ps_day}")
             day_crash = _check_crashes(drv, run_started_utc, baseline_wer)
@@ -6061,11 +6168,11 @@ def run_batch3(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
             record(
                 "时区切换 / 日期变化（Tokyo + 跨日期时区 + 还原）",
                 day_status,
-                f"tzutil → {TOKYO_TZ}：F5 后即 Tokyo 当日、进程存活；→ {day_tz['id']}（本地 {day_tz['localNow']}，日期变化）发生在历史周上：{DAY_CHANGE_WAIT_S}s 内 "
-                f"{len(browsed_samples)} 次采样周标题未变，随后「今天」（期间无 F5）直达新日期所在周；"
-                f"→ {day_tz2['id']}（本地 {day_tz2['localNow']}）从今天所在周切换：今天 {auto_after_s}s 内无输入自动更新；"
+                f"tzutil → {TOKYO_TZ}：F5 后即 Tokyo 当日、进程存活；→ {day_tz['id']}（本地 {day_tz['localNow']}，日期变化）发生在历史日期上：{DAY_CHANGE_WAIT_S}s 内 "
+                f"{len(browsed_samples)} 次采样选中日期未变，随后「今天」（期间无 F5）直达新日期；"
+                f"→ {day_tz2['id']}（本地 {day_tz2['localNow']}）从今天切换：今天 {auto_after_s}s 内无输入自动更新；"
                 f"→ {orig_tz} 还原：{restored_auto_s}s 内自动跟随{'' if restored_is_date_change else '（这一次日期没变，不计作日期变化证据）'}；"
-                f"最终还原 {orig_tz}：{final_auto_s}s 内自动跟随；停在历史周时 F5 不跳回今天",
+                f"最终还原 {orig_tz}：{final_auto_s}s 内自动跟随；停在历史日期时 F5 不跳回今天",
                 headerBefore=header_tz0,
                 headerTokyo=header_tz1,
                 guestTodayTokyo=tokyo_today.isoformat(),
@@ -6527,6 +6634,17 @@ def _system_theme_flipped(drv: CalDeskVmDriver, theme0: dict, light: bool):
         except Exception as ex:  # resolved against an in-flight failure right below; the teardown proves the theme again
             errors.append(ex)
         _resolve_finally_errors(sys.exc_info()[1], errors, "system theme restore")
+
+
+def _workspace_font_metrics(drv: CalDeskVmDriver) -> dict:
+    win = _week(drv)
+    items = drv.uia(title=WEEK_TITLE, exact_title=True, limit=500)
+    texts = [item for item in items if item.get("controlType") == "Text" and item.get("rect")
+             and not item.get("isOffscreen") and (item.get("name") or "").strip()]
+    seed = [int(item["rect"]["height"]) for item in texts if "CalTest AllDay Today" in item["name"]]
+    _check(bool(seed), f"seeded event text not visible for font measurement: {[item.get('name') for item in texts]}")
+    return {"windowSize": [win["Width"], win["Height"]], "seedTextH": round(statistics.median(seed), 1),
+            "textHeightSum": sum(int(item["rect"]["height"]) for item in texts), "visibleTexts": len(texts)}
 
 
 def _month_metrics(drv: CalDeskVmDriver) -> dict:

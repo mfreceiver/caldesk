@@ -49,10 +49,25 @@ public sealed class EventService(IEventRepository events, ISyncOperationReposito
     /// <summary>Update an existing event locally and queue it for upload.
     /// An event that has not yet been uploaded (NewLocal) stays NewLocal so the outbox keeps a
     /// single Create op (Create+Update→Create); otherwise it becomes ModifiedLocal.</summary>
-    public async Task<CalendarEvent> UpdateAsync(CalendarEvent evt, CancellationToken ct = default)
+    public Task<CalendarEvent> UpdateAsync(CalendarEvent evt, CancellationToken ct = default)
+        => UpdateCoreAsync(evt, null, ct);
+
+    /// <summary>Update only if the supplied storage-backed guard still holds inside the write transaction.
+    /// The guard must read from repositories enlisted in the same transaction runner.</summary>
+    public Task<CalendarEvent> UpdateIfCurrentAsync(CalendarEvent evt, Func<Task<bool>> stillCurrent, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(stillCurrent);
+        if (transaction is null && events is not ITransactionRunner)
+            throw new InvalidOperationException("A transaction runner is required for a guarded update.");
+        return UpdateCoreAsync(evt, stillCurrent, ct);
+    }
+
+    private async Task<CalendarEvent> UpdateCoreAsync(CalendarEvent evt, Func<Task<bool>>? stillCurrent, CancellationToken ct)
     {
         await RunAsync(async () =>
         {
+            if (stillCurrent is not null && !await stillCurrent().ConfigureAwait(false))
+                throw new InvalidOperationException("事项或日历已更改，请关闭编辑器并刷新后重试。");
             var current = await events.GetAsync(evt.Id, ct).ConfigureAwait(false);
             if (current is null || current.DeletedAt is not null)
             {

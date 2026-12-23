@@ -74,6 +74,12 @@ public sealed class AppSettings
 
     public ViewMode LastViewMode { get; set; } = ViewMode.Week;
 
+    /// <summary>Workspace form and independent normal-window geometry for each form.</summary>
+    public bool WorkspaceCompact { get; set; } = true;
+    public WorkspaceGeometry CompactWorkspaceGeometry { get; set; } = new();
+    public WorkspaceGeometry ExpandedWorkspaceGeometry { get; set; } = new();
+    public bool ExpandedWorkspaceMaximized { get; set; }
+
     // --- Window-size persistence (used by Task 3: borderless resize + DPI robustness) ---
 
     /// <summary>Persisted week-window width (DIU). NaN = use default size.</summary>
@@ -87,6 +93,15 @@ public sealed class AppSettings
 
     /// <summary>Persisted month-window height (DIU). NaN = use default size.</summary>
     public double MonthWindowHeight { get; set; } = double.NaN;
+}
+
+/// <summary>Client size in DIPs and origin in physical pixels; null means not yet saved.</summary>
+public sealed class WorkspaceGeometry
+{
+    public double? Width { get; set; }
+    public double? Height { get; set; }
+    public int? LeftPx { get; set; }
+    public int? TopPx { get; set; }
 }
 
 /// <summary>Account-scoped task display and write preferences.</summary>

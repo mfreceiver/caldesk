@@ -2230,13 +2230,11 @@ try {{
         deadline = time.monotonic() + timeout
         last_status = ""
         while time.monotonic() < deadline:
-            children = self.uia(title="CalDesk", exact_title=True, control_type="Text")
-            texts = [c.get("name", "") for c in children if c.get("name")]
+            children = self.uia(title="CalDesk", exact_title=True, automation_id="WorkspaceSyncStatus", control_type="Button")
+            names = [str(c.get("name") or "") for c in children if c.get("rect") and not c.get("isOffscreen")]
             last_status = ""
-            for t in reversed(texts):
-                if any(k in t for k in ("同步", "离线", "冲突", "失败", "待", "未配置", "刚刚")):
-                    last_status = t
-                    break
+            if len(names) == 1 and names[0].startswith("同步状态："):
+                last_status = names[0].removeprefix("同步状态：").strip()
             if last_status and "同步中" not in last_status:
                 return last_status
             time.sleep(0.4)
@@ -2252,6 +2250,37 @@ try {{
 
 def _visible_week_texts(drv: CalDeskVmDriver) -> list[str]:
     return [it.get("name", "") for it in drv.uia(title="CalDesk", exact_title=True) if it.get("name")]
+
+
+def _batch2_month_roundtrip(drv, today: str):
+    initial = drv.wait_exact_window_open("CalDesk")
+    drv.click_uia("展开工作区", title="CalDesk", exact_title=True, automation_id="WorkspaceToggle", control_type="Button")
+    drv.click_uia("切换至月视图", title="CalDesk", exact_title=True, automation_id="WorkspaceMonth", control_type="Button")
+    time.sleep(0.5)
+    shot = drv.shot("month-view", title="CalDesk", exact_title=True)
+    drv.click_uia("选择今日", title="CalDesk", exact_title=True, automation_id=f"WorkspaceDay-{today}", control_type="Text")
+    time.sleep(0.3)
+    texts = _visible_week_texts(drv)
+    if "CalTest AllDay Today" not in texts:
+        raise ScenarioFailure(f"Month detail missing 'CalTest AllDay Today': {texts}")
+    drv.click_uia("切换至周视图", title="CalDesk", exact_title=True, automation_id="WorkspaceWeek", control_type="Button")
+    current = drv.wait_exact_window_open("CalDesk")
+    if not initial.get("Hwnd") or current.get("Hwnd") != initial.get("Hwnd"):
+        raise ScenarioFailure("Workspace window changed during month/week navigation")
+    if not any("CalTest AllDay Today" in text for text in _visible_week_texts(drv)):
+        raise ScenarioFailure("Week view missing today’s seeded event")
+    drv.click_uia("收起工作区", title="CalDesk", exact_title=True, automation_id="WorkspaceToggle", control_type="Button")
+    return shot
+
+
+def _batch2_delete_event(drv, name: str, confirm: bool):
+    drv.click_uia("打开事项编辑器", title="CalDesk", name=name, control_type="Button", scroll_in_view=True)
+    drv.wait_window_open("编辑事项")
+    drv.click_uia("删除事项", title="编辑事项", name="删除", control_type="Button")
+    drv.assert_msgbox_and_click("删除事项", ["Yes", "是"] if confirm else ["No", "否"])
+    if not confirm:
+        drv.click_uia("关闭编辑器", title="编辑事项", name="取消", control_type="Button")
+    drv.wait_window_gone("编辑事项")
 
 
 def _redact(text: str, lan_host: str) -> str:
@@ -2430,8 +2459,8 @@ def run_batch2(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         # Sample strictly inside the Text control for CalTest Ongoing Now AND its left-adjacent Work dot (#2563EB)
         work_target_rgb = (37, 99, 235)
         personal_target_rgb = (22, 163, 74)
-        dot_x_left = max(1, round(12 * dpi_scale))
-        dot_x_right = max(1, round(3 * dpi_scale))
+        dot_x_left = max(1, round(64 * dpi_scale))
+        dot_x_right = max(1, round(48 * dpi_scale))
 
         ongoing_txt = drv.uia(title="CalDesk", exact_title=True, name="CalTest Ongoing Now", control_type="Text", exact=True)[0]
         ot = ongoing_txt["rect"]
@@ -2503,23 +2532,11 @@ def run_batch2(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         if any(r["status"] == 401 for r in new_reqs):
             raise ScenarioFailure(f"Server returned 401 after restart: {new_reqs}")
 
-        drv.click_uia("切换至月视图", title="CalDesk", name="切换至月视图", control_type="Button")
-        drv.wait_exact_window_open("CalDesk 月视图")
-        time.sleep(0.5)
-        shot_month = drv.shot("month-view", title="CalDesk 月视图", exact_title=True)
-        today_name = f"{guest_today_dt.year}年{guest_today_dt.month}月{guest_today_dt.day}日"
-        drv.click_uia("点击月视图今日格", title="CalDesk 月视图", name=today_name, control_type="Button")
-        time.sleep(0.3)
-        month_texts = [it.get("name", "") for it in drv.uia(title="CalDesk 月视图") if it.get("name")]
-        if "CalTest AllDay Today" not in month_texts:
-            raise ScenarioFailure(f"Month detail missing 'CalTest AllDay Today': {month_texts}")
-        drv.click_uia("切换至周视图", title="CalDesk 月视图", name="切换至周视图", control_type="Button")
-        drv.wait_window_gone("CalDesk 月视图", timeout=10)
-        drv.wait_exact_window_open("CalDesk")
-        record("重启免输密码与周/月视图切换", "PASS", f"重启产生新认证 REPORT 207 且 0 个 401（{status_relaunch}）；月窗关闭并切回准确周窗", shot=str(shot_month))
+        shot_month = _batch2_month_roundtrip(drv, guest_today_dt.date().isoformat())
+        record("重启免输密码与周/月视图切换", "PASS", f"重启产生新认证 REPORT 207 且 0 个 401（{status_relaunch}）；同一主窗切换月、周并返回精简模式", shot=str(shot_month))
 
         # 2. QuickAdd via '+' & tray, TimeBox keys/paste/wheel, same-time reject, AllDay both times, overnight exact duration, double-click single-save, edit/delete by UID, real DB write failure stays open
-        drv.click_uia("日历＋打开快速新增", title="CalDesk", name="为该日新建事项", control_type="Button", index=0)
+        drv.click_uia("日历＋打开快速新增", title="CalDesk", automation_id="WorkspaceNewEvent", control_type="Button")
         drv.wait_window_open("新建事项")
         drv.click_uia("关闭快速新增", title="新建事项", name="关闭", control_type="Button")
         drv.wait_window_gone("新建事项")
@@ -2627,18 +2644,12 @@ def run_batch2(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         if len(edited_srv) != 1 or edited_srv[0].get("summary") != "CalTest QA Edited":
             raise ScenarioFailure(f"Expected UID {qa_uid} edited to 'CalTest QA Edited', got {edited_srv}")
 
-        drv.click_uia("右键删除取消测试", title="CalDesk", name="CalTest QA Edited", control_type="Button", button="right", scroll_in_view=True)
-        time.sleep(0.4)
-        drv.click_uia("点删除事项", title="CalDesk", name="删除事项", control_type="MenuItem")
-        drv.assert_msgbox_and_click("删除事项", ["No", "否"])
+        _batch2_delete_event(drv, "CalTest QA Edited", False)
         time.sleep(0.3)
         if "CalTest QA Edited" not in _visible_week_texts(drv):
             raise ScenarioFailure("Cancelling delete still removed event!")
 
-        drv.click_uia("右键确认删除", title="CalDesk", name="CalTest QA Edited", control_type="Button", button="right", scroll_in_view=True)
-        time.sleep(0.4)
-        drv.click_uia("点删除事项", title="CalDesk", name="删除事项", control_type="MenuItem")
-        drv.assert_msgbox_and_click("删除事项", ["Yes", "是"])
+        _batch2_delete_event(drv, "CalTest QA Edited", True)
         time.sleep(1.0)
         drv.wait_sync_idle(timeout=15)
         after_del = [e for evs in srv.state()["events_by_cal"].values() for e in evs if e.get("uid") == qa_uid]
@@ -2677,10 +2688,7 @@ def run_batch2(vm, artifacts_dir: Path, need_fn, lan_host: str = "", port: int =
         drv.click_uia("保存离线修改", title="编辑事项", name="保存", control_type="Button")
         drv.wait_window_gone("编辑事项")
 
-        drv.click_uia("离线删除目标", title="CalDesk", name="CalTest Delete Target", control_type="Button", button="right", scroll_in_view=True)
-        time.sleep(0.4)
-        drv.click_uia("删除事项", title="CalDesk", name="删除事项", control_type="MenuItem")
-        drv.assert_msgbox_and_click("删除事项", ["Yes", "是"])
+        _batch2_delete_event(drv, "CalTest Delete Target", True)
         time.sleep(1.0)
         shot_offline = drv.shot("week-offline-pending", title="CalDesk", exact_title=True)
 

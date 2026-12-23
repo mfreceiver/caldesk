@@ -11,6 +11,9 @@ public sealed class TodoEditor
     private readonly TodoItem _item;
     private readonly Stack<(int Index, string Line)> _deleted = new();
     private string _description;
+    private DateOnly? _due;
+    private bool _changeDue;
+    private bool _moveDue;
 
     public TodoEditor(CalDavClient client, CalendarInfo list, TodoItem item)
     {
@@ -27,8 +30,9 @@ public sealed class TodoEditor
     public string Title { get; set; }
     public string Description { get => _description; set { _description = value; Steps = TodoChecklist.Parse(value)?.ToList(); } }
     public List<TodoChecklist.Item>? Steps { get; private set; }
-    public DateOnly? Due { get; set; }
-    public bool ChangeDue { get; set; }
+    public DateOnly? Due { get => _due; set { _due = value; _moveDue = false; } }
+    public bool ChangeDue { get => _changeDue; set { _changeDue = value; _moveDue = false; } }
+    public void MoveTo(DateOnly date) { _due = date; _changeDue = true; _moveDue = true; }
     public bool CanEdit => _item.CanToggle && !_list.IsReadOnly;
     public string? ReadOnlyReason => _list.IsReadOnly ? "清单只读" : _item.ReadOnlyReason;
     public string ListName => _list.DisplayName ?? "";
@@ -65,6 +69,8 @@ public sealed class TodoEditor
     }
     public void UndoDelete() { if (_deleted.TryPop(out var deleted)) { _description = TodoChecklist.Insert(_description, deleted.Index, deleted.Line); RefreshSteps(); } }
     public void MoveStep(int index, int delta) { _description = TodoChecklist.Move(_description, index, index + delta); RefreshSteps(); }
-    public string BuildIcs() => _item.Update(Title, Description, Due, ChangeDue);
-    public Task<PutResult> SaveAsync(CancellationToken ct = default) => (_client ?? throw new InvalidOperationException("此草稿没有在线客户端")).UpdateTodoAsync(_list, _item, Title, Description, Due, ChangeDue, ct);
+    public string BuildIcs() => _moveDue ? _item.MoveDue(Title, Description, _due!.Value) : _item.Update(Title, Description, Due, ChangeDue);
+    public Task<PutResult> SaveAsync(CancellationToken ct = default) => _moveDue
+        ? throw new InvalidOperationException("快捷改期须通过 BuildIcs 保存。")
+        : (_client ?? throw new InvalidOperationException("此草稿没有在线客户端")).UpdateTodoAsync(_list, _item, Title, Description, Due, ChangeDue, ct);
 }

@@ -9,6 +9,8 @@ public sealed record TodoRow(string Title, string? Due, bool Completed, string? 
 {
     public string? Href { get; init; }
     public string? Uid { get; init; }
+    internal TodoCalendarDue? DueValue { get; init; }
+    internal string Description { get; init; } = "";
     public bool IsListReadOnly { get; init; }
     public bool IsPending { get; init; }
     public TodoConflict? Conflict { get; init; }
@@ -58,7 +60,9 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
         return await Client.DiscoverTodoListsAsync(ct);
     }
 
-    public async Task<IReadOnlyList<TodoRow>> LoadAsync(CalendarInfo list, CancellationToken ct)
+    public Task<IReadOnlyList<TodoRow>> LoadAsync(CalendarInfo list, CancellationToken ct) => LoadAsync(list, null, ct);
+
+    internal async Task<IReadOnlyList<TodoRow>> LoadAsync(CalendarInfo list, Action? invalidResource, CancellationToken ct)
     {
         if (_store != null)
         {
@@ -67,32 +71,40 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
             var resources = await _store.GetResourcesAsync(account.Id, list.RemoteUrl, ct);
             return resources.Select(r =>
             {
-                var item = TodoItem.ParseLocal(new RemoteEventEntry(r.Href, r.ETag, r.IcalendarData), r.IsDirty && r.ETag == null && !r.HasConflict);
-                async Task Save(string data, CancellationToken token)
+                try
                 {
-                    var currentAccount = await _account!(token);
-                    if (currentAccount == null || currentAccount.Id != account.Id || list.IsReadOnly || r.HasConflict || !item.CanToggle) throw new InvalidOperationException();
-                    await _store.SaveDraftAsync(account.Id, list.RemoteUrl, r.Href, data, r.Revision, token);
-                    _changed?.Invoke();
-                }
-                return new TodoRow(item.Title, item.Due, item.Completed, r.HasConflict ? "存在同步冲突" : item.ReadOnlyReason,
-                    token => Save(item.Toggle(), token))
-                {
-                    Href = r.Href,
-                    Uid = Ical.Net.Calendar.Load(new StringReader(r.IcalendarData))?.Todos.FirstOrDefault()?.Uid,
-                    IsListReadOnly = list.IsReadOnly,
-                    Edit = () => new TodoEditor(list, item),
-                    SaveAsync = (editor, token) => Save(editor.BuildIcs(), token),
-                    IsPending = r.IsDirty && !r.HasConflict,
-                    Conflict = !r.HasConflict ? null : new TodoConflict(r.IcalendarData, r.RemoteData, async (acceptServer, token) =>
+                    ct.ThrowIfCancellationRequested();
+                    var item = TodoItem.ParseLocal(new RemoteEventEntry(r.Href, r.ETag, r.IcalendarData), r.IsDirty && r.ETag == null && !r.HasConflict);
+                    async Task Save(string data, CancellationToken token)
                     {
                         var currentAccount = await _account!(token);
-                        if (currentAccount == null || currentAccount.Id != account.Id || list.IsReadOnly) throw new InvalidOperationException();
-                        await _store.ResolveConflictAsync(account.Id, list.RemoteUrl, r, acceptServer, token);
+                        if (currentAccount == null || currentAccount.Id != account.Id || list.IsReadOnly || r.HasConflict || !item.CanToggle) throw new InvalidOperationException();
+                        await _store.SaveDraftAsync(account.Id, list.RemoteUrl, r.Href, data, r.Revision, token);
                         _changed?.Invoke();
-                    })
-                };
-            }).OrderBy(i => i.Completed).ThenBy(i => i.Due == null).ThenBy(i => i.Due).ThenBy(i => i.Title).ToList();
+                    }
+                    return new TodoRow(item.Title, item.Due, item.Completed, r.HasConflict ? "存在同步冲突" : item.ReadOnlyReason,
+                        token => Save(item.Toggle(), token))
+                    {
+                        Href = r.Href,
+                        Uid = item.Uid,
+                        DueValue = TodoDueDate.FromIcal(item.DueValue),
+                        Description = item.Description,
+                        IsListReadOnly = list.IsReadOnly,
+                        Edit = () => new TodoEditor(list, item),
+                        SaveAsync = (editor, token) => Save(editor.BuildIcs(), token),
+                        IsPending = r.IsDirty && !r.HasConflict,
+                        Conflict = !r.HasConflict ? null : new TodoConflict(r.IcalendarData, r.RemoteData, async (acceptServer, token) =>
+                        {
+                            var currentAccount = await _account!(token);
+                            if (currentAccount == null || currentAccount.Id != account.Id || list.IsReadOnly) throw new InvalidOperationException();
+                            await _store.ResolveConflictAsync(account.Id, list.RemoteUrl, r, acceptServer, token);
+                            _changed?.Invoke();
+                        })
+                    };
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { invalidResource?.Invoke(); return null; }
+            }).OfType<TodoRow>().OrderBy(i => i.Completed).ThenBy(i => i.Due == null).ThenBy(i => i.Due).ThenBy(i => i.Title).ToList();
         }
         var items = await Client.QueryTodosAsync(list, ct);
         return items.OrderBy(i => i.Completed).ThenBy(i => i.Due == null).ThenBy(i => i.Due).ThenBy(i => i.Title)
@@ -127,6 +139,7 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
 
     public static string ErrorMessage(Exception error) => error switch
     {
+        TodoMoveException move => move.Message,
         CalDavException { StatusCode: 412 } => "服务器上的任务已变化，未覆盖。请刷新后重试。",
         CalDavException { StatusCode: 401 or 403 } => "请检查账户和清单权限，刷新后重试。",
         FormatException => "服务器返回的任务数据不完整，请刷新核对。",
