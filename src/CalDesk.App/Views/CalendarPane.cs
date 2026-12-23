@@ -108,34 +108,57 @@ internal sealed partial class CalendarPane : UserControl
         var tasks = state.IncludeTasks ? data.Tasks.Where(t => t.Day == day && !t.Row.Completed).ToList() : [];
         var number = new TextBlock
         {
-            Text = day.Day.ToString() + (!detailed && tasks.Count > 0 ? $" •{tasks.Count}" : ""),
+            Text = day.Day.ToString(),
             VerticalAlignment = VerticalAlignment.Center,
             FontWeight = day == state.Selected || today ? FontWeight.Bold : FontWeight.Normal,
             Opacity = day.Month == month.Month ? 1 : .5
         };
         var border = new Border
         {
-            Child = detailed ? null : number,
             Background = Brushes.Transparent,
             ClipToBounds = true,
             BorderThickness = day == state.Selected || today ? new Thickness(2) : new Thickness(0, 0, 1, 1),
             Padding = day == state.Selected || today ? new Thickness(2, 0) : new Thickness(4, 2, 3, 1)
         };
-        if (detailed)
+        var events = state.IncludeEvents && data.Days.TryGetValue(day, out var entries) ? entries : [];
+        if (!detailed)
+        {
+            var summary = new DockPanel();
+            var markers = new UniformGrid { Rows = 1, Height = 3, Margin = new Thickness(0, 1, 0, 0) };
+            foreach (var color in events.Select(item => WorkspaceColor.Fill(item.Color,
+                data.EventCalendars.GetValueOrDefault(item.EventId))).DistinctBy(fill => fill.Color).Take(3))
+                markers.Children.Add(new Border { Background = color, CornerRadius = new CornerRadius(1) });
+            DockPanel.SetDock(markers, Dock.Bottom);
+            summary.Children.Add(markers);
+            var date = new Grid { Children = { number } };
+            if (tasks.Count > 0)
+            {
+                var dot = new Border
+                {
+                    Width = 4,
+                    Height = 4,
+                    CornerRadius = new CornerRadius(2),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                dot.Bind(Border.BackgroundProperty, dot.GetResourceObservable("AccentBrush"));
+                date.Children.Add(dot);
+                ToolTip.SetTip(date, $"{tasks.Count} 项未完成待办");
+            }
+            summary.Children.Add(date);
+            border.Child = summary;
+        }
+        else
         {
             if (today) ToolTip.SetTip(number, "今天");
             Avalonia.Automation.AutomationProperties.SetAutomationId(number, $"WorkspaceDay-{day:yyyy-MM-dd}");
-            var events = state.IncludeEvents && data.Days.TryGetValue(day, out var entries) ? entries : [];
             var stack = new MonthRows(number, events.Count + tasks.Count);
             border.Child = stack;
             foreach (var item in events.Take(6))
             {
                 var button = new Button();
                 button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
-                button.Bind(Button.BackgroundProperty, button.GetResourceObservable("AccentSoftBrush"));
-                button.BorderThickness = new Thickness(2, 0, 0, 0);
-                if (Color.TryParse(item.Color, out var color)) button.BorderBrush = new SolidColorBrush(color);
-                else button.Bind(Button.BorderBrushProperty, button.GetResourceObservable("AccentBrush"));
+                WorkspaceColor.Paint(button, item, data);
                 ToolTip.SetTip(button, item.TooltipText);
                 button.Click += (_, _) => actions.EditEvent(item.EventId);
                 EnableDrag(button, days, p => MonthTarget(p, days, start), day, target => actions.MoveEvent(item, target), () => actions.EditEvent(item.EventId));
@@ -321,7 +344,7 @@ internal sealed partial class CalendarPane : UserControl
             {
                 foreach (var item in events.Where(x => x.IsAllDay))
                 {
-                    var button = EventButton(item, actions);
+                    var button = EventButton(item, actions, data);
                     EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(item, target), () => actions.EditEvent(item.EventId));
                     allDay.Children.Add(button);
                 }
@@ -330,7 +353,7 @@ internal sealed partial class CalendarPane : UserControl
                 timeline.MinWidth = lanes * 120;
                 foreach (var placement in placements)
                 {
-                    var button = EventButton(placement.Item, actions);
+                    var button = EventButton(placement.Item, actions, data);
                     EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(placement.Item, target), () => actions.EditEvent(placement.Item.EventId));
                     button.Width = 118;
                     button.Height = placement.Height;
@@ -355,9 +378,11 @@ internal sealed partial class CalendarPane : UserControl
         }
         return new ScrollViewer { Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
-    private static Button EventButton(OccurrenceItem item, WorkspaceActions actions)
+    private static Button EventButton(OccurrenceItem item, WorkspaceActions actions, WorkspaceData data)
     {
         var button = new Button { Content = $"{item.TimeLabel}  {item.Summary}", Padding = new Thickness(2), ClipToBounds = true };
+        button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
+        WorkspaceColor.Paint(button, item, data);
         ToolTip.SetTip(button, item.TooltipText);
         button.Click += (_, _) => actions.EditEvent(item.EventId);
         return button;

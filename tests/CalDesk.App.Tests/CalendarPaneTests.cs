@@ -15,8 +15,8 @@ public sealed class CalendarPaneTests
     {
         var day = new DateOnly(2026, 12, 23);
         var start = new DateTimeOffset(2026, 12, 23, 10, 0, 0, TimeSpan.Zero);
-        var timed = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "Meeting", TimeLabel = "10:00", TimeRangeLabel = "10:00", StartUtc = start, EndUtc = start.AddHours(1) };
-        var allDay = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "Holiday", TimeLabel = "全天", TimeRangeLabel = "全天", IsAllDay = true };
+        var timed = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "Meeting", Color = "#7865BF", TimeLabel = "10:00", TimeRangeLabel = "10:00", StartUtc = start, EndUtc = start.AddHours(1) };
+        var allDay = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "Holiday", Color = "#F3CA79", TimeLabel = "全天", TimeRangeLabel = "全天", IsAllDay = true };
         var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>> { [day] = [timed, allDay] }, [], [], [], new Dictionary<Guid, string>());
         var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, _ => { }, _ => { }, () => { });
         var pane = new CalendarPane();
@@ -26,6 +26,10 @@ public sealed class CalendarPaneTests
         Assert.Contains(allDayPanel.Children.OfType<Button>(), x => x.Content!.ToString()!.Contains("Holiday"));
         var timeline = grid.Children.OfType<Canvas>().Single();
         Assert.Contains(timeline.Children.OfType<Button>(), x => x.Content!.ToString()!.Contains("Meeting"));
+        Assert.Equal(Avalonia.Media.Color.Parse("#7865BF"), Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(
+            timeline.Children.OfType<Button>().Single().Background).Color);
+        Assert.Equal(Avalonia.Media.Color.Parse("#F3CA79"), Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(
+            allDayPanel.Children.OfType<Button>().Single().Background).Color);
     }
 }
 

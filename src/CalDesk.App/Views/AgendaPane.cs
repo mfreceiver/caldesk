@@ -122,9 +122,13 @@ internal sealed partial class AgendaPane : UserControl
             foreach (var (day, events) in data.Days.Where(x => x.Key >= state.Start && x.Key <= state.End))
                 foreach (var item in events)
                 {
-                    var stripe = new Border { Width = 3, Margin = new Thickness(0, 2, 6, 2) };
-                    if (Color.TryParse(item.Color, out var color)) stripe.Background = new SolidColorBrush(color);
-                    else stripe.Bind(Border.BackgroundProperty, stripe.GetResourceObservable("AccentBrush"));
+                    var stripe = new Border
+                    {
+                        Width = 5,
+                        Margin = new Thickness(0, 1, 7, 1),
+                        CornerRadius = new CornerRadius(2),
+                        Background = WorkspaceColor.Fill(item.Color, data.EventCalendars.GetValueOrDefault(item.EventId))
+                    };
                     var line = new DockPanel { LastChildFill = true };
                     DockPanel.SetDock(stripe, Dock.Left); line.Children.Add(stripe);
                     var time = new TextBlock { Text = item.TimeLabel, Width = 48, Opacity = .7 };

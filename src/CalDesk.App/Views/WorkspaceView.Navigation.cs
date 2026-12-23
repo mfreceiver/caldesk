@@ -11,17 +11,9 @@ internal sealed partial class WorkspaceView
 {
     private void Shortcut(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && Search.IsFocused)
-        {
-            Search.Text = "";
-            DateLabel.Focus();
-            e.Handled = true;
-            return;
-        }
         if (e.KeyModifiers != KeyModifiers.Control) return;
         switch (e.Key)
         {
-            case Key.F: Switch(false); Search.Focus(); Search.SelectAll(); break;
             case Key.G: Pick(); break;
             case Key.Left when e.Source is not TextBox: Move(-1); break;
             case Key.Right when e.Source is not TextBox: Move(1); break;
@@ -136,12 +128,27 @@ internal sealed partial class WorkspaceView
     private void ShowSources(WorkspaceData data)
     {
         Sources.Children.Clear();
-        void Group<T>(string title, IEnumerable<(T key, string label)> items, HashSet<T> hidden)
+        void Group<T>(string title, IEnumerable<(T key, string label, string? color)> items, HashSet<T> hidden)
         {
             Sources.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 6, 0, 2) });
-            foreach (var (key, label) in items)
+            foreach (var (key, label, color) in items)
             {
-                var check = new CheckBox { Content = label, IsChecked = !hidden.Contains(key) };
+                var check = new CheckBox
+                {
+                    Content = label,
+                    IsChecked = !hidden.Contains(key),
+                    MinHeight = 28,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                if (key is Guid id)
+                {
+                    var fill = WorkspaceColor.Fill(color, id);
+                    check.Classes.Add("calendarSource");
+                    check.Background = fill;
+                    check.Foreground = WorkspaceColor.Ink(fill.Color);
+                }
+                Avalonia.Automation.AutomationProperties.SetName(check, label);
+                ToolTip.SetTip(check, label);
                 check.Click += (_, _) =>
                 {
                     if (check.IsChecked == true) hidden.Remove(key);
@@ -151,7 +158,7 @@ internal sealed partial class WorkspaceView
                 Sources.Children.Add(check);
             }
         }
-        Group("我的日历", data.Calendars.Select(c => (c.Id, c.DisplayName)), _hiddenCalendars);
-        Group("待办清单", data.Lists.Select(c => ((c.AccountId, c.RemoteUrl), c.DisplayName)), _hiddenLists);
+        Group("我的日历", data.Calendars.Select(c => (c.Id, c.DisplayName, c.Color)), _hiddenCalendars);
+        Group("待办清单", data.Lists.Select(c => ((c.AccountId, c.RemoteUrl), c.DisplayName, c.Color)), _hiddenLists);
     }
 }

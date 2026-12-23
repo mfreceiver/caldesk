@@ -238,7 +238,7 @@ public sealed class WorkspaceWindowCoordinatorTests
 
     private static void Toggle(WorkspaceView view)
     {
-        var button = view.GetVisualDescendants().OfType<Button>()
+        var button = TopLevel.GetTopLevel(view)!.GetVisualDescendants().OfType<Button>()
             .Single(x => AutomationProperties.GetAutomationId(x) == "WorkspaceToggle");
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }

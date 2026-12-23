@@ -22,7 +22,7 @@ internal sealed partial class WorkspaceView : UserControl
     private WorkspaceData? _data;
     private WorkspaceState? _loaded;
     private CancellationTokenSource? _pending;
-    private bool _left = true, _right = true;
+    internal Button FormToggle { get; } = new();
     private static DateOnly LocalToday => DateOnly.FromDateTime(DateTime.Today);
     internal event Action<bool>? CompactChanged;
     internal WorkspaceState State => _nav.Current;
@@ -42,14 +42,13 @@ internal sealed partial class WorkspaceView : UserControl
         };
         InitializeComponent();
         WorkspaceIcons.Set(CompactAdd, WorkspaceIcons.Add, "新建事项 (Ctrl+N)");
-        WorkspaceIcons.Set(LeftToggle, WorkspaceIcons.LeftPane, "切换导航栏");
-        WorkspaceIcons.Set(RightToggle, WorkspaceIcons.RightPane, "切换待办栏");
         Main.Children.Add(_agenda);
         Main.Children.Add(_calendar);
         Details.Content = _detail;
-        Toggle.Click += (_, _) => Switch(!_nav.Compact);
-        LeftToggle.Click += (_, _) => { _left = !_left; LayoutPanes(); };
-        RightToggle.Click += (_, _) => { _right = !_right; LayoutPanes(); };
+        AutomationProperties.SetAutomationId(FormToggle, "WorkspaceToggle");
+        WorkspaceIcons.Set(Prev, WorkspaceIcons.Previous, "上一期 (Ctrl+←)");
+        WorkspaceIcons.Set(Next, WorkspaceIcons.Next, "下一期 (Ctrl+→)");
+        FormToggle.Click += (_, _) => Switch(!_nav.Compact);
         Prev.Click += (_, _) => Move(-1);
         Next.Click += (_, _) => Move(1);
         Today.Click += (_, _) => Select(LocalToday);
@@ -57,8 +56,6 @@ internal sealed partial class WorkspaceView : UserControl
         CompactAdd.Click += (_, _) => actions.AddEvent(State.Selected);
         NewEvent.Click += (_, _) => actions.AddEvent(State.Selected);
         NewTodo.Click += (_, _) => actions.AddTodo(State.Selected);
-        Search.TextChanged += (_, _) => Render();
-        Kind.SelectionChanged += (_, _) => Render();
         foreach (var (mode, label) in new[] { (WorkspaceMode.Month, "月"), (WorkspaceMode.Week, "周"),
             (WorkspaceMode.Day, "日"), (WorkspaceMode.List, "列表"), (WorkspaceMode.Tasks, "待办"),
             (WorkspaceMode.Quarter, "季度"), (WorkspaceMode.Year, "年") })
@@ -111,10 +108,7 @@ internal sealed partial class WorkspaceView : UserControl
 
     public void OpenTasks(DateOnly? date)
     {
-        Search.Text = "";
-        Kind.SelectedIndex = 0;
         Show(date.HasValue ? WorkspaceMode.List : WorkspaceMode.Tasks, date ?? LocalToday, 1);
-        if (!State.Compact) Search.Focus();
     }
 
     private void Move(int delta) { _nav.Move(delta); Refresh(); }
@@ -183,12 +177,10 @@ internal sealed partial class WorkspaceView : UserControl
             : list ? $"{s.Start:M/d} – {s.End:M/d}" : s.Selected.ToString("yyyy年M月");
         AutomationProperties.SetName(DateLabel, $"{(s.Selected == LocalToday ? "今天" : "选中")} {s.Selected:yyyy-MM-dd}");
         AutomationProperties.SetName(Today, $"回到今天 {LocalToday:yyyy-MM-dd}");
-        WorkspaceIcons.Set(Toggle, s.Compact ? WorkspaceIcons.Expand : WorkspaceIcons.Collapse, s.Compact ? "展开" : "收起");
+        WorkspaceIcons.Set(FormToggle, s.Compact ? WorkspaceIcons.Expand : WorkspaceIcons.Collapse, s.Compact ? "展开" : "收起");
         CompactAdd.IsVisible = Quick.IsVisible = s.Compact;
-        Filters.IsVisible = !s.Compact;
-        Modes.IsVisible = !s.Compact;
-        Kind.IsVisible = s.Mode != WorkspaceMode.Tasks;
-        Ranges.IsVisible = list;
+        ModeBar.IsVisible = !s.Compact;
+        Ranges.IsVisible = !s.Compact && list;
         if (Ranges.Children.Count > 0) Ranges.Children[^1].IsVisible = s.End.DayNumber - s.Start.DayNumber < 336;
         Prev.IsVisible = Next.IsVisible = Today.IsVisible = s.Mode != WorkspaceMode.Tasks;
         foreach (var b in Modes.Children.OfType<Button>()) b.Classes.Set("active", Equals(b.Tag, s.Mode));
@@ -202,10 +194,8 @@ internal sealed partial class WorkspaceView : UserControl
     {
         var plan = !State.Compact;
         var calendar = State.Mode is not (WorkspaceMode.List or WorkspaceMode.Tasks);
-        LeftToggle.IsVisible = plan && Bounds.Width >= 970;
-        RightToggle.IsVisible = plan && calendar && Bounds.Width >= 800;
-        Left.IsVisible = LeftToggle.IsVisible && _left;
-        Right.IsVisible = RightToggle.IsVisible && _right;
+        Left.IsVisible = plan && Bounds.Width >= 970;
+        Right.IsVisible = plan && calendar && Bounds.Width >= 800;
         if (plan)
         {
             foreach (var button in Modes.Children.OfType<Button>())
@@ -219,23 +209,17 @@ internal sealed partial class WorkspaceView : UserControl
     {
         if (_data is not { } data || _loaded != State) return;
         var s = State;
-        var query = s.Compact ? "" : Search.Text?.Trim() ?? "";
-        var events = s.Compact || Kind.SelectedIndex != 2;
-        var tasks = s.Compact || s.Mode == WorkspaceMode.Tasks || Kind.SelectedIndex != 1;
-        bool Matches(string? value) => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true;
-        s = s with { Search = query, IncludeEvents = events, IncludeTasks = tasks };
         var filtered = data with
         {
-            Days = data.Days.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<OccurrenceItem>)pair.Value.Where(e =>
-                events && !_hiddenCalendars.Contains(data.EventCalendars.GetValueOrDefault(e.EventId)) &&
-                (Matches(e.Summary) || Matches(e.Description) || Matches(e.Location) || Matches(data.Notes.GetValueOrDefault(e.EventId)))).ToArray()),
-            Tasks = data.Tasks.Where(t => tasks && !_hiddenLists.Contains((t.List.AccountId, t.List.RemoteUrl)) &&
-                (Matches(t.Row.Title) || Matches(t.Row.Description))).ToArray()
+            Days = _hiddenCalendars.Count == 0 ? data.Days : data.Days.ToDictionary(pair => pair.Key,
+                pair => (IReadOnlyList<OccurrenceItem>)pair.Value.Where(e =>
+                    !_hiddenCalendars.Contains(data.EventCalendars.GetValueOrDefault(e.EventId))).ToArray()),
+            Tasks = data.Tasks.Where(t => !_hiddenLists.Contains((t.List.AccountId, t.List.RemoteUrl))).ToArray()
         };
         if (s.Mode is WorkspaceMode.List or WorkspaceMode.Tasks) _agenda.Render(s, filtered, _actions);
         else
         {
-            _calendar.Render(s with { IncludeTasks = tasks && data.ShowOnCalendar },
+            _calendar.Render(s with { IncludeTasks = data.ShowOnCalendar },
                 data.ShowOnCalendar ? filtered : filtered with { Tasks = [] }, _actions);
             _detail.Render(s with { Sidebar = true, IncludeEvents = false }, filtered, _actions);
         }

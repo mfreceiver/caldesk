@@ -6,7 +6,7 @@ namespace CalDesk.App.Views;
 internal enum WorkspaceMode { Month, Week, Day, List, Tasks, Quarter, Year }
 
 internal sealed record WorkspaceState(WorkspaceMode Mode, DateOnly Selected, DateOnly Start, DateOnly End,
-    bool Compact = false, bool Sidebar = false, string Search = "", bool IncludeEvents = true, bool IncludeTasks = true);
+    bool Compact = false, bool Sidebar = false, bool IncludeEvents = true, bool IncludeTasks = true);
 
 internal sealed record WorkspaceTask(CalendarInfo List, TodoRow Row, DateOnly? Day);
 

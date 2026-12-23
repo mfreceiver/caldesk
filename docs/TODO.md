@@ -49,3 +49,7 @@
 ## 待办互通
 
 - [ ] 在 Win11 与 calwidget 对同一 Radicale 测试清单双向验收。
+
+## 测试稳定性
+
+- [ ] 排查并行测试中 TodoStoreTests.FailedMergeDoesNotChangeCache 偶发 SQLite 连接已释放。

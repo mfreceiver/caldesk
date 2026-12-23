@@ -18,40 +18,60 @@
             <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
+        <Style Selector="CheckBox.calendarSource">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="Row" CornerRadius="5" Background="Transparent" Padding="3,4">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <Border Name="Marker" Width="16" Height="16" CornerRadius="5"
+                                    BorderBrush="{TemplateBinding Background}" BorderThickness="2"
+                                    Background="{TemplateBinding Background}">
+                                <Path Name="Tick" Data="M1,5 L4,8 L10,2" Width="11" Height="10"
+                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
+                                      StrokeLineCap="Round" StrokeJoin="Round"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ForegroundBrush}"
+                                       Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="CheckBox.calendarSource:unchecked /template/ Border#Marker">
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style Selector="CheckBox.calendarSource:unchecked /template/ Path#Tick">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="CheckBox.calendarSource:pointerover /template/ Border#Row">
+            <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}"/>
+        </Style>
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,Auto,Auto,*">
-        <Border Padding="8,6" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+        <Border Padding="10,7" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <DockPanel>
-                <Button x:Name="Toggle" AutomationProperties.AutomationId="WorkspaceToggle" DockPanel.Dock="Right" Classes="nav"/>
                 <Button x:Name="CompactAdd" AutomationProperties.AutomationId="WorkspaceNewEvent" DockPanel.Dock="Right" Classes="nav"/>
-                <Button x:Name="RightToggle" DockPanel.Dock="Right" Classes="nav"/>
-                <Button x:Name="LeftToggle" DockPanel.Dock="Left" Classes="nav"/>
                 <WrapPanel Orientation="Horizontal">
-                    <Button x:Name="Prev" AutomationProperties.AutomationId="WorkspacePrev" Classes="nav" Content="‹" ToolTip.Tip="上一期 (Ctrl+←)"/>
-                    <Button x:Name="DateLabel" AutomationProperties.AutomationId="WorkspaceDate" Classes="nav" FontWeight="SemiBold" ToolTip.Tip="选择日期 (Ctrl+G)"/>
-                    <Button x:Name="Next" AutomationProperties.AutomationId="WorkspaceNext" Classes="nav" Content="›" ToolTip.Tip="下一期 (Ctrl+→)"/>
+                    <Button x:Name="Prev" AutomationProperties.AutomationId="WorkspacePrev" Classes="nav" ToolTip.Tip="上一期 (Ctrl+←)"/>
+                    <Button x:Name="DateLabel" AutomationProperties.AutomationId="WorkspaceDate" Classes="nav" FontSize="15" FontWeight="SemiBold" ToolTip.Tip="选择日期 (Ctrl+G)"/>
+                    <Button x:Name="Next" AutomationProperties.AutomationId="WorkspaceNext" Classes="nav" ToolTip.Tip="下一期 (Ctrl+→)"/>
                     <Button x:Name="Today" AutomationProperties.AutomationId="WorkspaceToday" Classes="nav" Content="今天"/>
-                    <StackPanel x:Name="Modes" Orientation="Horizontal" Margin="12,0,0,0" Spacing="2"/>
+                    <Border x:Name="ModeBar" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="3" Margin="16,0,0,0">
+                        <StackPanel x:Name="Modes" Orientation="Horizontal" Spacing="2"/>
+                    </Border>
                 </WrapPanel>
             </DockPanel>
         </Border>
         <UniformGrid x:Name="Quick" Grid.Row="1" Rows="1" Margin="8,6,8,0"/>
-        <WrapPanel x:Name="Filters" Grid.Row="1" Margin="10,6">
-            <TextBox x:Name="Search" Width="208" PlaceholderText="搜索标题、备注  Ctrl+F" Margin="0,0,8,0"/>
-            <ComboBox x:Name="Kind" SelectedIndex="0" Margin="0,0,8,0">
-                <ComboBoxItem>全部类型</ComboBoxItem>
-                <ComboBoxItem>仅日程</ComboBoxItem>
-                <ComboBoxItem>仅待办</ComboBoxItem>
-            </ComboBox>
-            <StackPanel x:Name="Ranges" Orientation="Horizontal" Spacing="2"/>
-        </WrapPanel>
+        <WrapPanel x:Name="Ranges" Grid.Row="1" Margin="12,5" Orientation="Horizontal"/>
         <TextBlock x:Name="Warning" Grid.Row="2" Margin="12,3" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" IsVisible="False"/>
         <Grid x:Name="Body" Grid.Row="3" ColumnDefinitions="Auto,*,Auto">
-            <Border x:Name="Left" Width="198" Padding="10" Background="{DynamicResource HeaderBrush}">
+            <Border x:Name="Left" Width="200" Padding="12" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource HeaderBrush}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="10">
-                        <Button x:Name="NewEvent" Theme="{StaticResource CardPrimaryButton}" Content="＋ 新建事项" HorizontalAlignment="Stretch"/>
-                        <Button x:Name="NewTodo" Theme="{StaticResource CardButton}" Content="＋ 新建待办" HorizontalAlignment="Stretch"/>
+                        <Button x:Name="NewEvent" Theme="{StaticResource CardPrimaryButton}" Content="新建事项" HorizontalAlignment="Stretch"/>
+                        <Button x:Name="NewTodo" Theme="{StaticResource CardButton}" Content="新建待办" HorizontalAlignment="Stretch"/>
                         <StackPanel x:Name="Mini"/>
                         <StackPanel x:Name="Sources" Spacing="4"/>
                     </StackPanel>
