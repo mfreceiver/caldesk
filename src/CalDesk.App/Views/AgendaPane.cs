@@ -1,22 +1,28 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.LogicalTree;
 using CalDesk.App.Services;
 using CalDesk.Core.Models;
+using CalDesk.Core.Services;
 
 namespace CalDesk.App.Views;
 
 internal sealed partial class AgendaPane : UserControl
 {
+    private const int RowHeight = 26;
+    private const int LeadingWidth = 28;
     private readonly StackPanel _rows = new() { Spacing = 8 };
-    private readonly TextBox _draft = new() { PlaceholderText = "添加待办…", MinWidth = 80 };
-    private readonly ComboBox _target = new() { MinWidth = 86, MaxWidth = 114, PlaceholderText = "选清单" };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _syncStatus = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button _add = new() { Content = "添加" };
+    private readonly StackPanel _footer = new() { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly DockPanel _filters = new() { IsVisible = false, LastChildFill = false };
+    private readonly Button _open = new() { Content = "未完成" };
+    private readonly Button _history = new() { Content = "历史" };
+    private readonly Button _multi = new() { Content = "批量" };
+    private bool _showHistory;
+    private bool _selecting;
     private readonly HashSet<string> _expanded = [];
     private readonly HashSet<string> _openSections = [];
     private readonly HashSet<string> _selected = [];
@@ -24,40 +30,42 @@ internal sealed partial class AgendaPane : UserControl
     private readonly Dictionary<string, string> _editOriginals = [];
     private readonly Dictionary<string, int> _editVersions = [];
     private readonly Dictionary<string, string> _latestEdits = [];
-    private List<CalendarInfo> _targets = [];
     private readonly Dictionary<string, Control> _taskControls = [];
     private readonly TextBlock _selectionCount = new();
     private readonly WrapPanel _batch = new() { IsVisible = false };
-    private readonly TextBlock _noLists = new() { Text = "暂无可用清单", IsVisible = false };
     private readonly TextBlock _sticky = new() { FontWeight = FontWeight.SemiBold, IsVisible = false };
     private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
     private WorkspaceState? _state;
     private WorkspaceData? _data;
     private WorkspaceActions? _actions;
     private bool _busy;
-    private bool _targetInitialized;
 
     public AgendaPane()
     {
-        _add.Click += async (_, _) => await CreateAsync();
-        _draft.KeyDown += async (_, e) => { if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; await CreateAsync(); } };
-        var composer = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(_add, Dock.Right); composer.Children.Add(_add);
-        DockPanel.SetDock(_target, Dock.Right); composer.Children.Add(_target);
-        composer.Children.Add(_draft);
+        DockPanel.SetDock(_multi, Dock.Right);
+        foreach (var filter in new[] { _open, _history, _multi })
+        {
+            filter.Classes.Add("nav");
+            _filters.Children.Add(filter);
+        }
+        _open.Click += (_, _) => SwitchSidebar(false, false);
+        _history.Click += (_, _) => SwitchSidebar(true, false);
+        _multi.Click += (_, _) => SwitchSidebar(false, !_selecting);
         var content = new DockPanel { Margin = new Thickness(10, 6) };
         var batch = _batch;
-        var postpone = new Button { Content = "所选移至明天" };
-        var complete = new Button { Content = "完成所选" };
+        var postpone = new Button { Content = "移至明天", Padding = new Thickness(6, 4), Margin = new Thickness(6, 0) };
+        var complete = new Button { Content = "完成所选", Padding = new Thickness(6, 4) };
+        postpone.Bind(ThemeProperty, postpone.GetResourceObservable("CardButton"));
+        complete.Bind(ThemeProperty, complete.GetResourceObservable("CardPrimaryButton"));
+        _selectionCount.VerticalAlignment = VerticalAlignment.Center;
         postpone.Click += async (_, _) => await BatchAsync(false);
         complete.Click += async (_, _) => await BatchAsync(true);
         batch.Children.Add(_selectionCount); batch.Children.Add(postpone); batch.Children.Add(complete);
-        _add.Bind(ThemeProperty, _add.GetResourceObservable("CardPrimaryButton"));
-        _add.Padding = new Thickness(8, 4);
         _status.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _status.IsVisible = !string.IsNullOrEmpty(_status.Text); };
         _status.IsVisible = false;
-        var footer = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0), Children = { batch, _noLists, composer, _syncStatus, _status } };
-        DockPanel.SetDock(footer, Dock.Bottom); content.Children.Add(footer);
+        _footer.Children.AddRange([batch, _syncStatus, _status]);
+        DockPanel.SetDock(_footer, Dock.Bottom); content.Children.Add(_footer);
+        DockPanel.SetDock(_filters, Dock.Top); content.Children.Add(_filters);
         DockPanel.SetDock(_sticky, Dock.Top); content.Children.Add(_sticky);
         _scroll.Content = _rows;
         _scroll.ScrollChanged += (_, _) => UpdateSticky();
@@ -67,39 +75,24 @@ internal sealed partial class AgendaPane : UserControl
 
     public void Render(WorkspaceState state, WorkspaceData data, WorkspaceActions actions)
     {
-        var oldTarget = _target.SelectedIndex >= 0 && _target.SelectedIndex < _targets.Count ? _targets[_target.SelectedIndex] : null;
         _state = state; _data = data; _actions = actions;
-        _targets = data.Lists.Where(x => !x.IsReadOnly && !x.IsMissingOnServer).ToList();
-        _target.ItemsSource = _targets.Select(x => x.DisplayName ?? x.RemoteUrl).ToArray();
-        _target.IsVisible = _targets.Count > 0;
-        _noLists.IsVisible = _targets.Count == 0;
-        _draft.IsEnabled = _targets.Count > 0;
-        _add.IsEnabled = _targets.Count > 0;
-        var preferred = data.PreferredList;
-        _target.SelectedIndex = oldTarget != null ? _targets.FindIndex(x => x.AccountId == oldTarget.AccountId && x.RemoteUrl == oldTarget.RemoteUrl) :
-            !_targetInitialized && preferred != null ? _targets.FindIndex(x => x.AccountId == preferred.AccountId && x.RemoteUrl == preferred.RemoteUrl) :
-            -1;
-        if (data.Lists.Count > 0) _targetInitialized = true;
+        _filters.IsVisible = state.Sidebar && state.IncludeTasks;
+        _footer.IsVisible = state.IncludeTasks;
+        _rows.Margin = new Thickness(0, 0, 6, 0);
         var offset = _scroll.Offset;
         var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as TextBox;
         var focusKey = focused?.Tag as string;
         var caret = focused?.CaretIndex ?? 0;
         var selectionStart = focused?.SelectionStart ?? 0;
         var selectionEnd = focused?.SelectionEnd ?? 0;
-        _draft.PlaceholderText = state.Sidebar ? "添加无日期待办…" : "添加待办…";
         _rows.Spacing = state.Compact || state.Sidebar ? 2 : 8;
-        _target.MaxWidth = state.Compact || state.Sidebar ? 96 : 114;
         if (state.Compact) _selected.Clear();
         _taskControls.Clear();
         _rows.Children.Clear();
-        if (state.Sidebar)
-        {
-            foreach (var task in data.Tasks.Where(x => state.IncludeTasks && !History(x.Row))
-                .OrderBy(x => x.Day == null).ThenBy(x => x.Day).ThenBy(x => x.Row.Title))
-                _rows.Children.Add(TaskControl(task));
-        }
+        if (state.Sidebar && state.IncludeTasks) RenderSidebar(data);
         else RenderAgenda(state, data, actions);
-        if (_rows.Children.Count == 0) _rows.Children.Add(new TextBlock { Text = "暂无事项" });
+        if (_rows.Children.Count == 0)
+            _rows.Children.Add(new TextBlock { Text = state.Sidebar ? _showHistory ? "暂无历史记录" : "暂无未完成待办" : "暂无事项" });
         UpdateSelectionCount();
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -108,7 +101,70 @@ internal sealed partial class AgendaPane : UserControl
             { foreach (var expander in restored.GetLogicalAncestors().OfType<Expander>()) expander.IsExpanded = true; restored.Focus(); restored.CaretIndex = caret; restored.SelectionStart = selectionStart; restored.SelectionEnd = selectionEnd; }
         }, Avalonia.Threading.DispatcherPriority.Loaded);
         _syncStatus.IsVisible = !data.HasAccount || data.Partial;
-        _syncStatus.Text = !data.HasAccount ? "请先配置 CalDAV 账户。" : data.Partial ? "同步不完整，显示本地缓存。" : "";
+        _syncStatus.Text = !data.HasAccount ? "请右键托盘图标，在「设置」中配置 CalDAV 账户。" : data.Partial ? "同步不完整，显示本地缓存。" : "";
+    }
+
+    private static string ListName(CalendarInfo list) =>
+        string.IsNullOrWhiteSpace(list.DisplayName) ? list.RemoteUrl : list.DisplayName;
+
+    private void SwitchSidebar(bool history, bool selecting)
+    {
+        if (_state is not { Sidebar: true } || _data == null || _actions == null) return;
+        if (_showHistory != history) _scroll.Offset = default;
+        _showHistory = history;
+        _selecting = selecting;
+        _selected.Clear();
+        Render(_state, _data, _actions);
+    }
+
+    private static IBrush ListMarker(CalendarInfo list)
+    {
+        // Local VTODO collections receive a new CalendarInfo.Id on each read.
+        var key = (uint)list.AccountId.GetHashCode();
+        foreach (var c in list.RemoteUrl) key = unchecked(key * 31 + c);
+        var palette = CalendarPalette.Presets;
+        return WorkspaceColor.Fill(list.Color ?? palette[(int)(key % palette.Count)], list.AccountId);
+    }
+
+    private void RenderSidebar(WorkspaceData data)
+    {
+        _open.Classes.Set("active", !_showHistory);
+        _history.Classes.Set("active", _showHistory);
+        _multi.IsVisible = !_showHistory;
+        _multi.Content = _selecting ? "取消批量" : "批量";
+        var groups = data.Tasks.Where(t => History(t.Row) == _showHistory)
+            .ToLookup(t => (t.List.AccountId, t.List.RemoteUrl));
+        foreach (var list in data.Lists)
+        {
+            var tasks = groups[(list.AccountId, list.RemoteUrl)].OrderBy(t => t.Day == null)
+                .ThenBy(t => t.Day).ThenBy(t => t.Row.Title).ToArray();
+            if (tasks.Length == 0) continue;
+            var header = new DockPanel { Margin = new Thickness(3, 9, 5, 3), HorizontalSpacing = 7 };
+            var marker = new Border
+            {
+                Background = ListMarker(list),
+                Tag = "list-marker",
+                Width = 9,
+                Height = 9,
+                CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var count = new TextBlock { Text = tasks.Length.ToString(), VerticalAlignment = VerticalAlignment.Center };
+            count.Bind(ForegroundProperty, count.GetResourceObservable("MutedForegroundBrush"));
+            var label = new TextBlock
+            {
+                Tag = "list-heading",
+                Text = ListName(list),
+                FontWeight = FontWeight.SemiBold,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            ToolTip.SetTip(label, label.Text);
+            DockPanel.SetDock(count, Dock.Right);
+            header.Children.AddRange([marker, count, label]);
+            if (groups.Count > 1 || label.Text != "待办") _rows.Children.Add(header);
+            foreach (var task in tasks) _rows.Children.Add(TaskControl(task));
+        }
     }
 
     private void RenderAgenda(WorkspaceState state, WorkspaceData data, WorkspaceActions actions)
@@ -125,29 +181,34 @@ internal sealed partial class AgendaPane : UserControl
                     var stripe = new Border
                     {
                         Width = 5,
-                        Margin = new Thickness(0, 1, 7, 1),
+                        Height = 16,
+                        Margin = new Thickness(8, 0, LeadingWidth - 13, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
                         CornerRadius = new CornerRadius(2),
                         Background = WorkspaceColor.Fill(item.Color, data.EventCalendars.GetValueOrDefault(item.EventId))
                     };
                     var line = new DockPanel { LastChildFill = true };
                     DockPanel.SetDock(stripe, Dock.Left); line.Children.Add(stripe);
-                    var time = new TextBlock { Text = item.TimeLabel, Width = 48, Opacity = .7 };
-                    DockPanel.SetDock(time, Dock.Left); line.Children.Add(time);
+                    var time = new TextBlock { Text = item.TimeLabel, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                    time.Bind(FontSizeProperty, time.GetResourceObservable("FontSmall"));
+                    time.Bind(ForegroundProperty, time.GetResourceObservable("MutedForegroundBrush"));
+                    DockPanel.SetDock(time, Dock.Right); line.Children.Add(time);
                     if (item.SyncBadge is { } status)
                     {
-                        var badge = new TextBlock { Text = status, Margin = new Thickness(5, 0, 0, 0) };
+                        var badge = new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+                        badge.Bind(FontSizeProperty, badge.GetResourceObservable("FontSmall"));
                         badge.Bind(ForegroundProperty, badge.GetResourceObservable(item.SyncStatus == SyncStatus.Conflict ? "DangerBrush" : "WarningBrush"));
                         DockPanel.SetDock(badge, Dock.Right);
                         line.Children.Add(badge);
                     }
-                    var summary = new TextBlock { Text = item.Summary, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+                    var summary = new TextBlock { Text = item.Summary.ReplaceLineEndings(" "), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
                     if (item.IsOngoing && !item.IsAllDay)
                     {
                         summary.FontWeight = FontWeight.SemiBold;
                         summary.Bind(ForegroundProperty, summary.GetResourceObservable("DangerBrush"));
                     }
                     line.Children.Add(summary);
-                    var button = new Button { Content = line, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                    var button = new Button { Content = line, Height = RowHeight, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
                     button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
                     Avalonia.Automation.AutomationProperties.SetName(button, item.Summary);
                     Avalonia.Automation.AutomationProperties.SetHelpText(button, item.TooltipText);
@@ -158,7 +219,7 @@ internal sealed partial class AgendaPane : UserControl
         var overdue = tasks.Where(x => state.Compact && !History(x.Row) && x.Day < today).OrderBy(x => x.Day).ToArray();
         if (overdue.Length > 0)
         {
-            var heading = new TextBlock { Tag = "date-heading", Text = $"逾期 · {overdue.Length}", FontWeight = FontWeight.SemiBold };
+            var heading = new TextBlock { Tag = "date-heading", Text = $"逾期 · {overdue.Length}", Margin = new Thickness(0, 6, 0, 0), FontWeight = FontWeight.SemiBold };
             heading.Bind(ForegroundProperty, heading.GetResourceObservable("DangerBrush"));
             _rows.Children.Add(heading);
             foreach (var task in overdue) _rows.Children.Add(TaskControl(task));
@@ -175,7 +236,7 @@ internal sealed partial class AgendaPane : UserControl
                 _ => day.ToString(day.Year == today.Year ? "M月d日 ddd" : "yyyy年M月d日 ddd",
                     System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))
             };
-            _rows.Children.Add(new TextBlock { Tag = "date-heading", Text = heading, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+            _rows.Children.Add(new TextBlock { Tag = "date-heading", Text = heading, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 6, 0, 0) });
             foreach (var control in controls) _rows.Children.Add(control);
         }
         AddSection("无日期", tasks.Where(x => !History(x.Row) && x.Day == null));
@@ -262,7 +323,7 @@ internal sealed partial class AgendaPane : UserControl
         foreach (var task in entries) panel.Children.Add(TaskControl(task));
         if (_state?.Compact == true)
         {
-            var toggle = new Button { Height = 26, HorizontalContentAlignment = HorizontalAlignment.Left };
+            var toggle = new Button { Height = RowHeight, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 6, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
             toggle.Bind(ThemeProperty, toggle.GetResourceObservable("RowButton"));
             void Update()
             {
@@ -295,7 +356,7 @@ internal sealed partial class AgendaPane : UserControl
         var header = new DockPanel { LastChildFill = true };
         var sidebar = _state?.Sidebar == true;
         var compact = sidebar || _state?.Compact == true;
-        if (!compact)
+        if (!compact || sidebar && _selecting)
         {
             var select = new Button { Content = _selected.Contains(key) ? "已选" : "选择", IsEnabled = canEdit };
             select.Bind(ThemeProperty, select.GetResourceObservable("GhostButton"));
@@ -317,9 +378,10 @@ internal sealed partial class AgendaPane : UserControl
         var details = string.Join(" · ", new[] { !row.Completed && task.Day < DateOnly.FromDateTime(DateTime.Today) ? "逾期" : null, row.Due, task.List.DisplayName, row.ReadOnlyReason, row.Conflict != null ? "存在同步冲突" : row.IsPending ? "待上传" : null }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (compact)
         {
-            header.Height = 26;
+            header.Height = RowHeight;
+            check.Width = LeadingWidth;
             check.MinHeight = 0;
-            check.Height = 26;
+            check.Height = RowHeight;
             title.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             title.ContentTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((text, _) => new TextBlock
             {
@@ -330,11 +392,13 @@ internal sealed partial class AgendaPane : UserControl
             });
             ToolTip.SetTip(title, string.Join(Environment.NewLine, new[] { row.Title, details }.Where(x => x.Length > 0)));
             var today = DateOnly.FromDateTime(DateTime.Today);
-            var overdue = task.Day < today;
+            var overdue = !History(row) && task.Day < today;
             var date = task.Day is { } due && (sidebar || overdue)
                 ? due.ToString(due.Year == today.Year ? "M/d" : "yyyy/M/d") : null;
             if (sidebar && overdue) date = $"逾期 {date}";
-            var status = row.Conflict != null ? "冲突" : row.IsPending ? "待上传" : editor.Steps?.Count > 0 ? $"{editor.Steps.Count - editor.Remaining}/{editor.Steps.Count}" : null;
+            var status = row.Conflict != null ? "冲突" : row.IsPending ? "待上传" :
+                sidebar && _showHistory ? row.Completed ? "已完成" : row.ReadOnlyReason :
+                editor.Steps?.Count > 0 ? $"{editor.Steps.Count - editor.Remaining}/{editor.Steps.Count}" : null;
             var hint = string.Join("  ", new[] { status, date }.Where(x => x != null));
             if (hint.Length > 0)
             {
@@ -420,15 +484,6 @@ internal sealed partial class AgendaPane : UserControl
             DockPanel.SetDock(more, Dock.Right); header.Children.Insert(header.Children.Count - 1, more);
         }
         return panel;
-    }
-
-    private async Task CreateAsync()
-    {
-        if (_busy || _data == null || _actions == null || _state == null || _target.SelectedIndex < 0 || _target.SelectedIndex >= _targets.Count || string.IsNullOrWhiteSpace(_draft.Text)) return;
-        var list = _targets[_target.SelectedIndex];
-        if (list.IsReadOnly || list.IsMissingOnServer) { _status.Text = "所选清单只读。"; return; }
-        var text = _draft.Text;
-        await RunAsync(async () => { await _actions.Session.CreateAsync(list, text, _state.Sidebar || _state.Mode == WorkspaceMode.Tasks ? null : _state.Selected, CancellationToken.None); if (_draft.Text == text) _draft.Clear(); });
     }
 
     private async Task RunAsync(Func<Task> operation)

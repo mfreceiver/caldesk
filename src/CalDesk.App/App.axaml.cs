@@ -106,13 +106,14 @@ public partial class App : Application
             { MoveEvent = MoveWorkspaceEvent };
             var workspace = new WorkspaceView(reader, actions);
             _windows = new WorkspaceWindowCoordinator(_settingsSvc, workspace, () => _dayChangeWatcher?.CheckNow(),
-                () => _ = StartupLog.ObserveAsync(OpenSettingsAsync(), "Opening settings"), OpenSyncStatus,
+                OpenSyncStatus,
                 () => OpenNewEvent(null), OpenNewTodo,
                 () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"));
             _windows.SetSyncStatus(_sync.StatusText);
             _sync.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(SyncRunner.StatusText)) _windows?.SetSyncStatus(_sync.StatusText);
+                if (e.PropertyName is nameof(SyncRunner.StatusText) or nameof(SyncRunner.Severity))
+                    _windows?.SetSyncStatus(_sync.StatusText, _sync.Severity == SyncSeverity.Syncing);
             };
             _windows.ExitRequested += (_, _) => RequestExit(desktop);
             _windows.ShowInitialView(desktop);
@@ -124,8 +125,7 @@ public partial class App : Application
             _ = StartupLog.ObserveAsync(RefreshTodosAsync(CancellationToken.None), "Starting tasks");
             StartupLog.Log("Start: calendar windows shown");
 
-            // The tray keeps the app reachable while the workspace is hidden. When it fails, the
-            // window stays closable so there is always a way out.
+            // Never hide the workspace until the tray can bring it back.
             if (OperatingSystem.IsWindowsVersionAtLeast(6, 1))
             {
                 _tray = new TrayController(Dispatcher.UIThread, new TrayCommands(
@@ -180,7 +180,7 @@ public partial class App : Application
             desktop.Shutdown(code);
         else
         {
-            _windows.HideOnClose = false;
+            _windows.AllowExit = true;
             desktop.Shutdown(code);
         }
     }

@@ -48,7 +48,6 @@ internal sealed class WorkspaceReader(StorageServices store, CalendarViewService
             events.ToDictionary(e => e.Id, e => e.Description ?? ""), partial, accounts.Count > 0)
         {
             PreferredList = TodoPreferenceService.ResolveTarget(settings, lists),
-            ShowOnCalendar = accounts.Count == 0 || TodoPreferenceService.ForAccount(settings, accounts[0].Id).ShowOnCalendar,
             EventCalendars = events.ToDictionary(e => e.Id, e => e.CalendarId)
         };
     }

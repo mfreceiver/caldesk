@@ -1,12 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using CalDesk.App.Diagnostics;
 using CalDesk.App.Services;
-using CalDesk.Core.Models;
 
 namespace CalDesk.App.Views;
 
@@ -17,8 +15,7 @@ internal sealed partial class WorkspaceView : UserControl
     private readonly Func<DateOnly, DateOnly, CancellationToken, Task<WorkspaceData>> _read;
     private readonly AgendaPane _agenda = new(), _detail = new();
     private readonly CalendarPane _calendar = new();
-    private readonly HashSet<Guid> _hiddenCalendars = [];
-    private readonly HashSet<(Guid, string)> _hiddenLists = [];
+    private readonly TextBlock _interval = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private WorkspaceData? _data;
     private WorkspaceState? _loaded;
     private CancellationTokenSource? _pending;
@@ -41,7 +38,7 @@ internal sealed partial class WorkspaceView : UserControl
             Range = Range
         };
         InitializeComponent();
-        WorkspaceIcons.Set(CompactAdd, WorkspaceIcons.Add, "新建事项 (Ctrl+N)");
+        WorkspaceIcons.Set(CompactAdd, WorkspaceIcons.Add, "新建日程或待办 (Ctrl+N)");
         Main.Children.Add(_agenda);
         Main.Children.Add(_calendar);
         Details.Content = _detail;
@@ -55,23 +52,23 @@ internal sealed partial class WorkspaceView : UserControl
         DateLabel.Click += (_, _) => Pick();
         CompactAdd.Click += (_, _) => actions.AddEvent(State.Selected);
         NewEvent.Click += (_, _) => actions.AddEvent(State.Selected);
-        NewTodo.Click += (_, _) => actions.AddTodo(State.Selected);
+        NewTodo.Click += (_, _) => actions.AddTodo(null);
         foreach (var (mode, label) in new[] { (WorkspaceMode.Month, "月"), (WorkspaceMode.Week, "周"),
-            (WorkspaceMode.Day, "日"), (WorkspaceMode.List, "列表"), (WorkspaceMode.Tasks, "待办"),
-            (WorkspaceMode.Quarter, "季度"), (WorkspaceMode.Year, "年") })
+            (WorkspaceMode.Day, "日"), (WorkspaceMode.List, "列表") })
         {
             var button = Nav(label, () => Show(mode, State.Selected));
             button.Tag = mode;
             AutomationProperties.SetAutomationId(button, "Workspace" + mode);
             Modes.Children.Add(button);
         }
-        foreach (var (n, label) in new[] { (1, "今日"), (3, "近3天"), (7, "近7天"), (0, "待办") })
+        foreach (var (n, label) in new[] { (1, "当天"), (3, "近3天"), (7, "近7天") })
         {
-            var button = Nav(label, () => Show(n == 0 ? WorkspaceMode.Tasks : WorkspaceMode.List, LocalToday, n));
+            var button = Nav(label, () => Show(WorkspaceMode.List, n == 1 ? State.Selected : LocalToday, n));
             button.Tag = n;
             if (n == 1) AutomationProperties.SetAutomationId(button, "WorkspaceQuickToday");
             Quick.Children.Add(button);
         }
+        Ranges.Children.Add(_interval);
         foreach (var n in new[] { 3, 7, 14, 30 })
             Ranges.Children.Add(Nav($"{n}天", () => Show(WorkspaceMode.List, State.Start, n)));
         Ranges.Children.Add(Nav("本月", () => MonthList(LocalToday)));
@@ -108,7 +105,8 @@ internal sealed partial class WorkspaceView : UserControl
 
     public void OpenTasks(DateOnly? date)
     {
-        Show(date.HasValue ? WorkspaceMode.List : WorkspaceMode.Tasks, date ?? LocalToday, 1);
+        if (State.Compact) Switch(false);
+        NewTodo.Focus();
     }
 
     private void Move(int delta) { _nav.Move(delta); Refresh(); }
@@ -150,7 +148,6 @@ internal sealed partial class WorkspaceView : UserControl
             _data = data;
             _loaded = state;
             SetSyncPartial(_syncPartial);
-            ShowSources(data);
             Render();
             Main.IsEnabled = Right.IsEnabled = true;
         }
@@ -173,29 +170,32 @@ internal sealed partial class WorkspaceView : UserControl
     {
         var s = State;
         var list = s.Mode == WorkspaceMode.List;
+        Grid.SetColumn(DateGroup, s.Compact ? 0 : 1);
+        Grid.SetColumnSpan(DateGroup, s.Compact ? 2 : 1);
+        DateGroup.HorizontalAlignment = s.Compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        DateLabel.Width = s.Compact ? double.NaN : 102;
         DateLabel.Content = s.Compact ? s.Selected.ToString("M月d日 ddd", System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))
-            : list ? $"{s.Start:M/d} – {s.End:M/d}" : s.Selected.ToString("yyyy年M月");
+            : s.Selected.ToString("yyyy年M月");
+        _interval.Text = s.Start.Year == s.End.Year
+            ? $"{s.Start:M/d} – {s.End:M/d}" : $"{s.Start:yyyy/M/d} – {s.End:yyyy/M/d}";
         AutomationProperties.SetName(DateLabel, $"{(s.Selected == LocalToday ? "今天" : "选中")} {s.Selected:yyyy-MM-dd}");
         AutomationProperties.SetName(Today, $"回到今天 {LocalToday:yyyy-MM-dd}");
         WorkspaceIcons.Set(FormToggle, s.Compact ? WorkspaceIcons.Expand : WorkspaceIcons.Collapse, s.Compact ? "展开" : "收起");
         CompactAdd.IsVisible = Quick.IsVisible = s.Compact;
-        ModeBar.IsVisible = !s.Compact;
+        NewEvent.IsVisible = ModeBar.IsVisible = !s.Compact;
         Ranges.IsVisible = !s.Compact && list;
         if (Ranges.Children.Count > 0) Ranges.Children[^1].IsVisible = s.End.DayNumber - s.Start.DayNumber < 336;
-        Prev.IsVisible = Next.IsVisible = Today.IsVisible = s.Mode != WorkspaceMode.Tasks;
         foreach (var b in Modes.Children.OfType<Button>()) b.Classes.Set("active", Equals(b.Tag, s.Mode));
         foreach (var b in Quick.Children.OfType<Button>())
-            b.Classes.Set("active", Equals(b.Tag, list ? s.Start == LocalToday ? s.End.DayNumber - s.Start.DayNumber + 1 : -1 : 0));
+            b.Classes.Set("active", Equals(b.Tag, s.End.DayNumber - s.Start.DayNumber + 1));
         LayoutPanes();
-        if (!s.Compact) MiniMonth(s.Selected);
     }
 
     private void LayoutPanes()
     {
         var plan = !State.Compact;
-        var calendar = State.Mode is not (WorkspaceMode.List or WorkspaceMode.Tasks);
-        Left.IsVisible = plan && Bounds.Width >= 970;
-        Right.IsVisible = plan && calendar && Bounds.Width >= 800;
+        var calendar = State.Mode != WorkspaceMode.List;
+        Right.IsVisible = plan;
         if (plan)
         {
             foreach (var button in Modes.Children.OfType<Button>())
@@ -209,19 +209,15 @@ internal sealed partial class WorkspaceView : UserControl
     {
         if (_data is not { } data || _loaded != State) return;
         var s = State;
-        var filtered = data with
+        if (s.Compact)
         {
-            Days = _hiddenCalendars.Count == 0 ? data.Days : data.Days.ToDictionary(pair => pair.Key,
-                pair => (IReadOnlyList<OccurrenceItem>)pair.Value.Where(e =>
-                    !_hiddenCalendars.Contains(data.EventCalendars.GetValueOrDefault(e.EventId))).ToArray()),
-            Tasks = data.Tasks.Where(t => !_hiddenLists.Contains((t.List.AccountId, t.List.RemoteUrl))).ToArray()
-        };
-        if (s.Mode is WorkspaceMode.List or WorkspaceMode.Tasks) _agenda.Render(s, filtered, _actions);
-        else
-        {
-            _calendar.Render(s with { IncludeTasks = data.ShowOnCalendar },
-                data.ShowOnCalendar ? filtered : filtered with { Tasks = [] }, _actions);
-            _detail.Render(s with { Sidebar = true, IncludeEvents = false }, filtered, _actions);
+            _agenda.Render(s, data, _actions);
+            return;
         }
+
+        var schedule = s with { IncludeTasks = false };
+        if (s.Mode == WorkspaceMode.List) _agenda.Render(schedule, data, _actions);
+        else _calendar.Render(schedule, data, _actions);
+        _detail.Render(s with { Sidebar = true, IncludeEvents = false }, data, _actions);
     }
 }

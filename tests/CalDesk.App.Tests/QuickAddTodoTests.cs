@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using CalDesk.App.Models;
 using CalDesk.App.Services;
 using CalDesk.App.ViewModels;
@@ -31,8 +33,16 @@ public sealed class QuickAddTodoTests
         var window = new QuickAddWindow { DataContext = vm, ConfirmDiscardTodo = () => true };
         window.Show();
         await vm.InitializeTodosAsync(session, null, true, ct);
+        window.UpdateLayout();
+        var kind = window.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, "待办"));
+        var title = window.FindControl<TextBox>("TitleBox")!;
+        Assert.True(kind.IsChecked);
+        Assert.True(kind.TranslatePoint(new Point(0, kind.Bounds.Height), window)!.Value.Y <= title.TranslatePoint(default, window)!.Value.Y);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "打开设置"));
         vm.SelectedTodoList = vm.TodoLists.Single(x => x.RemoteUrl == first.RemoteUrl);
+        Assert.False(vm.CanSave);
         vm.Title = "草稿";
+        Assert.True(vm.CanSave);
         await storage.Todos.CacheListAsync(new CalendarInfo { AccountId = account.Id, RemoteUrl = first.RemoteUrl, IsReadOnly = true }, ct);
         await vm.RefreshTodosCommand.ExecuteAsync(null);
         Assert.Null(vm.SelectedTodoList);
@@ -82,6 +92,7 @@ public sealed class QuickAddTodoTests
         vm.IsTodo = true;
         Assert.Equal(DateTime.Today, vm.TodoDue);
         Assert.True(vm.TodoNeedsSettings);
+        Assert.Contains("托盘", vm.TodoHint);
     }
 
     [Fact]

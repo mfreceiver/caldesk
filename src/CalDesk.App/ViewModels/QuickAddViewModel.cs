@@ -56,7 +56,6 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private CalendarInfo? _selectedTodoList;
     [ObservableProperty] private string? _todoHint;
     [ObservableProperty] private bool _todoNeedsSettings;
-    public event Action? RequestSettings;
 
     public async Task InitializeTodosAsync(TodoSession session, DateOnly? due, bool startAsTodo, CancellationToken ct)
     {
@@ -84,7 +83,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
             TodoLists = lists?.Where(IsWritable).ToList() ?? [];
             SelectedTodoList = target;
             TodoNeedsSettings = lists == null;
-            TodoHint = lists == null ? "没有账户，请在设置中添加账户" : TodoLists.Count == 0
+            TodoHint = lists == null ? "没有账户，请右键托盘图标，在「设置」中添加账户" : TodoLists.Count == 0
                 ? "请在 calwidget 建立独立清单后刷新" : SelectedTodoList == null ? "请选择有效的写入清单" : null;
         }
         catch (OperationCanceledException) when (_todoCancellation.IsCancellationRequested) { }
@@ -100,7 +99,6 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [RelayCommand] private void TodoToday() => TodoDue = DateTime.Today;
     [RelayCommand] private void TodoTomorrow() => TodoDue = DateTime.Today.AddDays(1);
     [RelayCommand] private void TodoNoDate() => TodoDue = null;
-    [RelayCommand] private void OpenTodoSettings() => RequestSettings?.Invoke();
 
     /// <summary>Once the user edits end date/time, stop auto-deriving end from start.</summary>
     private bool _endUserEdited;
@@ -132,7 +130,9 @@ public sealed partial class QuickAddViewModel : ObservableObject
     /// not offer it (there is no existing rule to keep).</summary>
     public RecurrencePick[] RepeatOptions => IsEditing ? EditRepeatOptions : CreateRepeatOptions;
 
-    [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    private string _title = string.Empty;
 
     [ObservableProperty] private DateTime _startDate = DateTime.Today;
 
@@ -156,10 +156,10 @@ public sealed partial class QuickAddViewModel : ObservableObject
     public string? CalendarHint => _editing?.SyncStatus == SyncStatus.Conflict ? "请先处理此事项的同步冲突"
         : (IsEditing ? _editingCalendar : SelectedCalendar)?.IsMissingOnServer == true ? "此日历在服务器上不存在"
         : (IsEditing ? _editingCalendar : SelectedCalendar)?.IsReadOnly == true ? "此日历为只读"
-        : AvailableCalendars.Count == 0 ? "没有可写日历，请在设置中检查日历"
+        : AvailableCalendars.Count == 0 ? "没有可写日历，请右键托盘图标，在「设置」中检查日历"
         : null;
 
-    public bool CanSave => !IsBusy && (IsTodo ? !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
+    public bool CanSave => !IsBusy && (IsTodo ? !string.IsNullOrWhiteSpace(Title) && !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
         && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false });
     public bool CanDelete => !IsBusy && IsEditing && _moveStillCurrent is null && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
 
@@ -458,7 +458,6 @@ public sealed partial class QuickAddViewModel : ObservableObject
         if (!CanSave) return;
         if (IsTodo)
         {
-            if (string.IsNullOrWhiteSpace(Title)) { SetValidation("请输入标题"); return; }
             if (_todoSession == null || SelectedTodoList == null) return;
             IsBusy = true;
             try

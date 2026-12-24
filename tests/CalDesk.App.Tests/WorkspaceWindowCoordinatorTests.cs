@@ -19,7 +19,7 @@ namespace CalDesk.App.Tests;
 public sealed class WorkspaceWindowCoordinatorTests
 {
     [AvaloniaFact]
-    public void FormsShareOneWindowAndRememberIndependentGeometryAndMaximization()
+    public void FormsShareOneWindowAndOnlyExpandedCanMinimize()
     {
         using var fixture = new CalendarViewFixture();
         var settings = new SettingsService(Path.Combine(Environment.CurrentDirectory, ".build", "workspace-shell-test-" + Guid.NewGuid().ToString("N")));
@@ -31,7 +31,7 @@ public sealed class WorkspaceWindowCoordinatorTests
         var newEvents = 0;
         var newTasks = 0;
         var manualSyncs = 0;
-        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { },
+        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { },
             () => newEvents++, () => newTasks++, () => manualSyncs++, platform);
         coordinator.ShowInitialView(new ClassicDesktopStyleApplicationLifetime());
         Dispatcher.UIThread.RunJobs();
@@ -48,9 +48,10 @@ public sealed class WorkspaceWindowCoordinatorTests
             Assert.Equal(expected, window.WindowState);
             Assert.False(window.ShowInTaskbar);
         }
-        MinimizeAndRestore(WindowState.Normal);
+        Assert.False(window.CanMinimize);
         Assert.Single(platform.Attached);
         Assert.Same(window, coordinator.VisibleWindow);
+        Assert.Equal(320, window.MinWidth);
         Assert.Equal(340, window.Width);
         Assert.Equal(520, window.Height);
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.N, KeyModifiers = KeyModifiers.Control });
@@ -59,6 +60,13 @@ public sealed class WorkspaceWindowCoordinatorTests
         Assert.Equal(1, newTasks);
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F5 });
         Assert.Equal(1, manualSyncs);
+        var syncNow = window.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceSyncNow");
+        Assert.True(syncNow.IsEffectivelyVisible);
+        syncNow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        coordinator.SetSyncStatus("同步中…", syncing: true);
+        Assert.False(syncNow.IsEnabled);
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F5 });
+        Assert.Equal(2, manualSyncs);
         coordinator.SetSyncStatus("同步于·12:34");
         Assert.Contains(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "同步于·12:34"));
         var handle = window.GetVisualDescendants().OfType<Control>().Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceDragArea");
@@ -74,6 +82,12 @@ public sealed class WorkspaceWindowCoordinatorTests
         Toggle(view);
         Dispatcher.UIThread.RunJobs();
         Assert.Same(window, coordinator.VisibleWindow);
+        Assert.True(syncNow.IsEffectivelyVisible);
+        Assert.True(syncNow.IsEnabled);
+        Assert.True(window.CanMinimize);
+        Assert.False(window.CanMaximize);
+        MinimizeAndRestore(WindowState.Normal);
+        Assert.Equal(760, window.MinWidth);
         Assert.Equal(1200, window.Width);
         Assert.Equal(800, window.Height);
         var initialOrigin = window.Position;
@@ -113,27 +127,33 @@ public sealed class WorkspaceWindowCoordinatorTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(new PixelPoint(-1600, 200), window.Position);
         window.WindowState = WindowState.Maximized;
-        MinimizeAndRestore(WindowState.Maximized);
-        Assert.True(settings.Current.ExpandedWorkspaceMaximized);
+        Assert.False(settings.Current.ExpandedWorkspaceMaximized);
         Toggle(view);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(WindowState.Normal, window.WindowState);
         Assert.Equal(new PixelPoint(100, 320), window.Position);
         Toggle(view);
-        Assert.Equal(WindowState.Maximized, window.WindowState);
+        Assert.Equal(WindowState.Normal, window.WindowState);
         Assert.Equal(-1600, settings.Current.ExpandedWorkspaceGeometry.LeftPx);
         Assert.Equal(100, settings.Current.CompactWorkspaceGeometry.LeftPx);
+        var exits = 0;
+        coordinator.ExitRequested += (_, _) => exits++;
+        window.Close();
+        Assert.Same(window, coordinator.VisibleWindow);
+        Assert.Equal(0, exits);
         coordinator.HideOnClose = true;
-        coordinator.ToggleVisibility();
+        window.Close();
+        Assert.Equal(0, exits);
         Assert.Null(coordinator.VisibleWindow);
         coordinator.ToggleVisibility();
         Assert.Same(window, coordinator.VisibleWindow);
-        coordinator.HideOnClose = false;
+        coordinator.AllowExit = true;
         window.Close();
+        Assert.Equal(1, exits);
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
     [AvaloniaFact]
-    public void FirstExpandThenMaximizeRestoresOnSecondaryScreenAfterRestart()
+    public void LegacyMaximizedStateRestoresNormalOnSecondaryScreenAfterRestart()
     {
         using var fixture = new CalendarViewFixture();
         var directory = Path.Combine(Environment.CurrentDirectory, ".build", "workspace-restart-" + Guid.NewGuid().ToString("N"));
@@ -148,7 +168,7 @@ public sealed class WorkspaceWindowCoordinatorTests
             var settings = new SettingsService(directory);
             settings.Load();
             var view = new WorkspaceView((_, _, _) => Task.FromResult(data), actions);
-            using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, platform);
+            using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, platform);
             coordinator.ShowInitialView(new ClassicDesktopStyleApplicationLifetime());
             Dispatcher.UIThread.RunJobs();
             var window = coordinator.Window;
@@ -159,16 +179,17 @@ public sealed class WorkspaceWindowCoordinatorTests
                 Dispatcher.UIThread.RunJobs();
                 origin = window.Position;
                 Assert.True(origin.Value.X < 0);
-                window.WindowState = WindowState.Maximized;
+                settings.Current.ExpandedWorkspaceMaximized = true;
+                settings.Save(settings.Current);
             }
             else
             {
-                Assert.Equal(WindowState.Maximized, window.WindowState);
+                Assert.Equal(WindowState.Normal, window.WindowState);
                 window.WindowState = WindowState.Normal;
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(origin, window.Position);
             }
-            coordinator.HideOnClose = false;
+            coordinator.AllowExit = true;
             window.Close();
         }
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -183,7 +204,7 @@ public sealed class WorkspaceWindowCoordinatorTests
         var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<CalDesk.Core.Models.OccurrenceItem>>(), [], [], [], new Dictionary<Guid, string>());
         var actions = new WorkspaceActions(session, _ => { }, _ => { }, _ => { }, _ => { }, () => { });
         var view = new WorkspaceView((_, _, _) => Task.FromResult(data), actions);
-        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, new FakeGadgetWindowPlatform());
+        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, new FakeGadgetWindowPlatform());
         coordinator.ShowInitialView(new ClassicDesktopStyleApplicationLifetime());
         Dispatcher.UIThread.RunJobs();
         var warning = view.FindControl<TextBlock>("Warning")!;
@@ -191,12 +212,13 @@ public sealed class WorkspaceWindowCoordinatorTests
         Assert.True(warning.IsVisible);
         coordinator.SetSyncPartial(false);
         Assert.False(warning.IsVisible);
+        coordinator.AllowExit = true;
         coordinator.Window.Close();
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
     [AvaloniaFact]
-    public void LegacyLockedGeometryMigratesAndDesktopOnlySuppressesFocusInCompactMode()
+    public void LegacyLockedGeometryMigratesAndBothFormsUseNormalMode()
     {
         using var fixture = new CalendarViewFixture();
         var settings = new SettingsService(Path.Combine(Environment.CurrentDirectory, ".build", "workspace-migrate-" + Guid.NewGuid().ToString("N")));
@@ -214,24 +236,25 @@ public sealed class WorkspaceWindowCoordinatorTests
         var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<CalDesk.Core.Models.OccurrenceItem>>(), [], [], [], new Dictionary<Guid, string>());
         var view = new WorkspaceView((_, _, _) => Task.FromResult(data), new WorkspaceActions(session, _ => { }, _ => { }, _ => { }, _ => { }, () => { }));
         var platform = new FakeGadgetWindowPlatform();
-        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, platform);
+        using var coordinator = new WorkspaceWindowCoordinator(settings, view, () => { }, () => { }, () => { }, () => { }, () => { }, platform);
         coordinator.ShowInitialView(new ClassicDesktopStyleApplicationLifetime());
         Dispatcher.UIThread.RunJobs();
         var window = coordinator.Window;
         Assert.Equal(370, window.Width);
         Assert.Equal(new PixelPoint(80, 90), window.Position);
-        Assert.True(window.IsPositionLocked);
-        Assert.Equal(WindowMode.Desktop, platform.Attached[0].Modes[^1]);
-        Assert.Equal(0, platform.Attached[0].Activations);
+        Assert.False(window.IsPositionLocked);
+        Assert.Equal(WindowMode.Normal, platform.Attached[0].Modes[^1]);
+        Assert.Equal(1, platform.Attached[0].Activations);
         Toggle(view);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(1000, window.Width);
         Assert.Equal(new PixelPoint(200, 100), window.Position);
         Assert.Equal(WindowMode.Normal, platform.Attached[0].Modes[^1]);
-        Assert.Equal(1, platform.Attached[0].Activations);
+        Assert.Equal(2, platform.Attached[0].Activations);
         Toggle(view);
-        Assert.Equal(WindowMode.Desktop, platform.Attached[0].Modes[^1]);
+        Assert.Equal(WindowMode.Normal, platform.Attached[0].Modes[^1]);
         Assert.Equal(new PixelPoint(80, 90), window.Position);
+        coordinator.AllowExit = true;
         window.Close();
         session.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }

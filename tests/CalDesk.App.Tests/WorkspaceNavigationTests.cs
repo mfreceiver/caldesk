@@ -3,7 +3,6 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -41,7 +40,8 @@ public sealed class WorkspaceNavigationTests
     private static WorkspaceData Sample(DateOnly date)
     {
         var calendar = new CalendarInfo { DisplayName = "工作日历", Color = "#137165" };
-        var item = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "产品设计讨论", Color = calendar.Color, TimeLabel = "09:30", TimeRangeLabel = "09:30–10:00", IsOngoing = true, SyncStatus = SyncStatus.NewLocal, Description = "会议纪要" };
+        var start = new DateTimeOffset(date.ToDateTime(new TimeOnly(9, 30), DateTimeKind.Local));
+        var item = new OccurrenceItem { StartUtc = start.ToUniversalTime(), EndUtc = start.AddMinutes(30).ToUniversalTime(), EventId = Guid.NewGuid(), Summary = "产品设计讨论", Color = calendar.Color, TimeLabel = "09:30", TimeRangeLabel = "09:30–10:00", IsOngoing = true, SyncStatus = SyncStatus.NewLocal, Description = "会议纪要" };
         var list = new CalendarInfo { DisplayName = "工作任务", RemoteUrl = "https://example.test/list/" };
         WorkspaceTask TaskOn(string id, string title, DateOnly? day, string notes = "")
         {
@@ -152,7 +152,7 @@ public sealed class WorkspaceNavigationTests
                     Assert.Equal(20, b.Bounds.Height);
                     Assert.True(b.TranslatePoint(new Avalonia.Point(0, b.Bounds.Height), cell)!.Value.Y <= cell.Bounds.Height);
                 });
-                Assert.Contains(cell.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"+{9 - rows.Length}");
+                Assert.Contains(cell.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"+{8 - rows.Length}");
                 return rows.Length;
             }
             var shortCount = CheckRows();
@@ -174,6 +174,57 @@ public sealed class WorkspaceNavigationTests
     }
 
     [AvaloniaFact]
+    public void PlannerKeepsNavigationAndTasksStableAcrossAllFourViews()
+    {
+        var date = DateOnly.FromDateTime(DateTime.Today);
+        var data = Sample(date);
+        var view = View((_, _, _) => Task.FromResult(data));
+        view.SetCompact(false);
+        view.FontSize = 16; // Largest supported font at the narrowest planner width.
+        var window = new Window { Content = view, Width = 760, Height = 660 };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var modes = view.FindControl<StackPanel>("Modes")!;
+            Assert.Equal(new[] { "月", "周", "日", "列表" }, modes.Children.OfType<Button>().Select(b => b.Content));
+            var dateLabel = view.FindControl<Button>("DateLabel")!;
+            var position = modes.TranslatePoint(default, view);
+            var rightOrigin = view.FindControl<Button>("NewTodo")!.TranslatePoint(default, view);
+            static double CenterY(Control child, Control owner) =>
+                child.TranslatePoint(new Point(0, child.Bounds.Height / 2), owner)!.Value.Y;
+            var right = view.FindControl<Border>("Right")!;
+            var main = view.FindControl<Grid>("Main")!;
+            foreach (var mode in new[] { "Month", "Week", "Day", "List" })
+            {
+                Click(view, "Workspace" + mode);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(date.ToString("yyyy年M月"), dateLabel.Content);
+                Assert.Equal(position, modes.TranslatePoint(default, view));
+                double Left(Control c) => c.TranslatePoint(default, view)!.Value.X;
+                Assert.InRange(Math.Abs(Left(dateLabel) + dateLabel.Bounds.Width / 2 - Left(main) - main.Bounds.Width / 2), 0, 1);
+                Assert.True(Left(modes) + modes.Bounds.Width <= Left(view.FindControl<Button>("Prev")!));
+                var nextButton = view.FindControl<Button>("Next")!;
+                Assert.True(Left(nextButton) + nextButton.Bounds.Width <= Left(view.FindControl<Button>("Today")!));
+                Assert.Empty(right.GetVisualDescendants().OfType<ComboBox>());
+                Assert.Equal(rightOrigin, view.FindControl<Button>("NewTodo")!.TranslatePoint(default, view));
+                Assert.InRange(Math.Abs(CenterY(modes, view) - CenterY(dateLabel, view)), 0, 2);
+                foreach (var name in new[] { "Prev", "Next", "Today", "NewEvent", "NewTodo" })
+                    Assert.True(view.FindControl<Button>(name)!.IsEffectivelyVisible, name);
+                Assert.True(right.IsEffectivelyVisible);
+                Assert.Contains(right.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && Equals(b.Content, "整理客户反馈"));
+                Assert.DoesNotContain(main.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible &&
+                    (AutomationProperties.GetName(b)?.Contains("整理客户反馈") == true || b.Content?.ToString()?.Contains("整理客户反馈") == true));
+                Assert.DoesNotContain(main.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
+            }
+            var previous = view.State;
+            view.OpenTasks(null);
+            Assert.Equal(previous, view.State);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void PlannerShowsCalendarColorWithoutSearchOrPaneSwitches()
     {
         var data = MultiCalendarSample(DateOnly.FromDateTime(DateTime.Today));
@@ -184,12 +235,9 @@ public sealed class WorkspaceNavigationTests
         try
         {
             Dispatcher.UIThread.RunJobs();
-            foreach (var name in new[] { "Search", "Kind", "LeftToggle", "RightToggle" })
+            foreach (var name in new[] { "Search", "Kind", "LeftToggle", "RightToggle", "Left", "Mini", "Sources" })
                 Assert.Null(view.FindControl<Control>(name));
             var color = Avalonia.Media.Color.Parse("#137165");
-            var sources = view.FindControl<StackPanel>("Sources")!;
-            Assert.Contains(sources.GetVisualDescendants().OfType<Border>(),
-                b => b.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == color);
             var pane = view.GetVisualDescendants().OfType<CalendarPane>().Single();
             var row = pane.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "产品设计讨论");
             Assert.Equal(color, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(row.Background).Color);
@@ -197,12 +245,16 @@ public sealed class WorkspaceNavigationTests
             var light = pane.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "家人生日");
             Assert.Equal(Avalonia.Media.Color.Parse("#FFC672"), Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(light.Background).Color);
             Assert.Equal(Avalonia.Media.Colors.Black, Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(light.Foreground).Color);
-            var source = sources.Children.OfType<CheckBox>().Single(c => Equals(c.Content, "工作日历"));
-            var point = source.TranslatePoint(new Point(10, 12), window)!.Value;
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            // Calendar visibility now follows the snapshot returned after saving Settings.
+            var hidden = data.Calendars[0].Id;
+            data = data with
+            {
+                Calendars = data.Calendars.Where(c => c.Id != hidden).ToArray(),
+                Days = data.Days.ToDictionary(pair => pair.Key,
+                    pair => (IReadOnlyList<OccurrenceItem>)pair.Value.Where(item => data.EventCalendars[item.EventId] != hidden).ToArray())
+            };
+            view.Refresh();
             Dispatcher.UIThread.RunJobs();
-            Assert.False(source.IsChecked);
             var remaining = pane.GetVisualDescendants().OfType<Button>().Select(AutomationProperties.GetName).ToArray();
             Assert.DoesNotContain("产品设计讨论", remaining);
             Assert.Contains("家人生日", remaining);
@@ -230,9 +282,9 @@ public sealed class WorkspaceNavigationTests
     }
 
     [AvaloniaFact]
-    public void SidebarKeepsAllOpenTasksInDueOrderAcrossMonthsEvenWithCalendarMarkersOff()
+    public void SidebarKeepsAllOpenTasksInDueOrderAcrossMonths()
     {
-        var data = Sample(DateOnly.FromDateTime(DateTime.Today)) with { ShowOnCalendar = false };
+        var data = Sample(DateOnly.FromDateTime(DateTime.Today));
         var view = View((_, _, _) => Task.FromResult(data));
         var window = new Window { Content = view, Width = 1200, Height = 800 };
         window.Show();
@@ -257,8 +309,12 @@ public sealed class WorkspaceNavigationTests
     public void SnapshotModesAndNavigateInPlace()
     {
         var date = DateOnly.FromDateTime(DateTime.Today);
-        var view = View((_, _, _) => Task.FromResult(MultiCalendarSample(date)));
-        var window = new WorkspaceWindow(view, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { });
+        var data = MultiCalendarSample(date);
+        var personal = new CalendarInfo { DisplayName = "个人", RemoteUrl = "https://example.test/personal/", Color = "#6554B5" };
+        var personalTask = data.Tasks[^1] with { List = personal, Row = data.Tasks[^1].Row with { Title = "预约洗车" } };
+        data = data with { Lists = [.. data.Lists, personal], Tasks = [.. data.Tasks, personalTask] };
+        var view = View((_, _, _) => Task.FromResult(data));
+        var window = new WorkspaceWindow(view, () => { }, () => { }, () => { }, () => { });
         window.Show();
         try
         {
@@ -272,11 +328,23 @@ public sealed class WorkspaceNavigationTests
                 frame.Save(Path.Combine(directory, name + ".png"), PngBitmapEncoderOptions.Default);
             }
             window.Width = 320;
-            window.UpdateChrome(true, Models.WindowMode.Normal);
+            window.UpdateChrome(true);
             Save("desktop");
+            var quick = view.FindControl<Avalonia.Controls.Primitives.UniformGrid>("Quick")!;
+            Assert.Equal(new[] { "当天", "近3天", "近7天" }, quick.Children.OfType<Button>().Select(b => b.Content));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b =>
+                AutomationProperties.GetAutomationId(b) is "WorkspaceLock" or "WorkspaceMode" or "WorkspaceMaximize" or "WorkspaceHide");
+            Assert.False(window.CanMinimize);
+            Assert.False(window.CanMaximize);
+            Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Parent == view.FormToggle.Parent);
             Assert.Same(view.FormToggle.Parent, window.GetVisualDescendants().OfType<Button>()
                 .Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceMinimize").Parent);
-            foreach (var id in new[] { "WorkspaceLock", "WorkspaceMode", "WorkspaceSettings", "WorkspaceMinimize", "WorkspaceHide", "WorkspaceToggle" })
+            var buttons = window.GetVisualDescendants().OfType<Button>().ToList();
+            Assert.DoesNotContain(buttons, b => AutomationProperties.GetAutomationId(b) == "WorkspaceSettings");
+            var sync = buttons.Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceSyncNow");
+            var status = buttons.Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceSyncStatus");
+            Assert.True(sync.Bounds.Right <= status.Bounds.Left);
+            foreach (var id in new[] { "WorkspaceSyncNow", "WorkspaceMinimize", "WorkspaceToggle" })
             {
                 var button = window.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == id);
                 var icon = Assert.IsType<Avalonia.Controls.Shapes.Path>(button.Content);
@@ -287,30 +355,45 @@ public sealed class WorkspaceNavigationTests
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"明天 · {date.AddDays(1):MM月dd日}");
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "待上传");
             var eventButton = view.GetVisualDescendants().OfType<Button>().Single(b => b.Content is DockPanel line && line.Children.OfType<TextBlock>().Any(t => t.Text == "产品设计讨论"));
+            var taskTitle = view.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "整理客户反馈"));
+            var eventText = eventButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "产品设计讨论");
+            var taskText = taskTitle.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "整理客户反馈");
+            Assert.IsType<DockPanel>(taskTitle.Parent);
+            Assert.Equal(((DockPanel)taskTitle.Parent!).Bounds.Height, eventButton.Bounds.Height);
+            Assert.Equal(taskText.FontSize, eventText.FontSize);
+            Assert.Equal(taskText.TranslatePoint(default, view)!.Value.X, eventText.TranslatePoint(default, view)!.Value.X);
             Assert.Equal("产品设计讨论", Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(eventButton)!.GetName());
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "产品设计讨论" && t.FontWeight == Avalonia.Media.FontWeight.SemiBold);
             Assert.Contains(view.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "WorkspaceNewEvent");
             Click(window, "WorkspaceToggle");
             window.Width = 1200;
             window.Height = 800;
-            window.UpdateChrome(false, Models.WindowMode.Normal);
+            window.UpdateChrome(false);
             Assert.Equal(WorkspaceMode.Month, view.State.Mode);
             Save("planner");
+            Assert.True(window.CanMinimize);
+            Assert.False(window.CanMaximize);
+            Assert.Equal(2, window.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Parent == view.FormToggle.Parent));
             window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
             Save("planner-dark");
             window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
-            Click(view, "WorkspaceQuarter");
-            Save("quarter");
-            var quarter = Assert.IsType<ScrollViewer>(view.GetVisualDescendants().OfType<CalendarPane>().Single().Content);
-            Assert.True(quarter.Extent.Width <= quarter.Viewport.Width + 1, $"Quarter width {quarter.Extent.Width} exceeds {quarter.Viewport.Width}");
-            Assert.Contains(view.GetVisualDescendants().OfType<CalendarPane>().Single().GetVisualDescendants().OfType<Border>(),
-                marker => marker.Background is Avalonia.Media.ISolidColorBrush fill && fill.Color == Avalonia.Media.Color.Parse("#137165"));
+            Click(view, "WorkspaceWeek");
+            Save("week");
+            Click(view, "WorkspaceDay");
+            Save("day");
             Click(view, "WorkspaceList");
             Assert.Equal(WorkspaceMode.List, view.State.Mode);
             Save("agenda");
             Click(window, "WorkspaceToggle");
             Assert.True(view.State.Compact);
             Assert.Equal(date.AddDays(2), view.State.End);
+            Click(view, "WorkspaceNext");
+            var selected = view.State.Selected;
+            Click(view, "WorkspaceQuickToday");
+            Assert.Equal(selected, view.State.Start);
+            Assert.Equal(selected, view.State.End);
+            Click(view, "WorkspaceToday");
+            Assert.Equal(date, view.State.Start);
         }
         finally { window.Close(); }
     }

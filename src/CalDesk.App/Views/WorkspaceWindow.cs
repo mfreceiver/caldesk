@@ -7,32 +7,26 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
-using CalDesk.App.Models;
 using CalDesk.App.Windowing;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace CalDesk.App.Views;
 
 /// <summary>The single physical workspace window and its window-level controls.</summary>
-internal sealed class WorkspaceWindow : Window, ICalendarWindow
+internal sealed class WorkspaceWindow : Window
 {
     private const string BrandGlyph = "M3 3.5H11A1.5 1.5 0 0 1 12.5 5V11A1.5 1.5 0 0 1 11 12.5H3A1.5 1.5 0 0 1 1.5 11V5A1.5 1.5 0 0 1 3 3.5Z M1.5 6.4H12.5 M4.4 2V4.1 M9.6 2V4.1";
     private const string ResizeGripGlyph = "M12 4L4 12 M12 8.2L8.2 12";
-    private static readonly IBrush CloseHoverBrush = new SolidColorBrush(Color.Parse("#C42B1C"));
-    private static readonly IBrush ClosePressedBrush = new SolidColorBrush(Color.Parse("#A52316"));
-
     private readonly TextBlock _dragArea;
-    private readonly Button _lock;
-    private readonly Button _mode;
-    private readonly Button _maximize;
+    private readonly Button _minimize;
     private readonly Button _sync;
-    private bool _locked;
+    private readonly Button _syncNow;
     private readonly Action _addEvent;
     private readonly Action _addTodo;
     private readonly Action _refresh;
 
-    public WorkspaceWindow(WorkspaceView workspace, Action toggleLock, Action cycleMode, Action settings,
-        Action syncStatus, Action maximize, Action hide, Action addEvent, Action addTodo, Action refresh)
+    public WorkspaceWindow(WorkspaceView workspace,
+        Action syncStatus, Action addEvent, Action addTodo, Action refresh)
     {
         _addEvent = addEvent;
         _addTodo = addTodo;
@@ -46,11 +40,12 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         this.Bind(BackgroundProperty, this.GetResourceObservable("SurfaceBrush"));
         this.Bind(ForegroundProperty, this.GetResourceObservable("ForegroundBrush"));
 
+        CanMaximize = false;
         InstallChromeStyles();
 
         var toolbar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
             MinHeight = 36
         };
 
@@ -75,28 +70,12 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         titleHost.Children.Add(_dragArea);
         toolbar.Children.Add(titleHost);
 
-        _lock = AddButton(toolbar, 1, WorkspaceIcons.Unlocked, "WorkspaceLock", "锁定位置", toggleLock);
-        _mode = AddButton(toolbar, 2, WorkspaceIcons.Normal, "WorkspaceMode", "窗口模式", cycleMode);
-        AddButton(toolbar, 3, WorkspaceIcons.Settings, "WorkspaceSettings", "设置", settings);
-
         var formToggle = workspace.FormToggle;
         StyleChromeButton(formToggle);
-        Grid.SetColumn(formToggle, 4);
+        Grid.SetColumn(formToggle, 1);
         toolbar.Children.Add(formToggle);
 
-        var divider = new Border
-        {
-            Width = 1,
-            Height = 14,
-            Margin = new Thickness(4, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Opacity = 0.85
-        };
-        divider.Bind(Border.BackgroundProperty, divider.GetResourceObservable("BorderBrush"));
-        Grid.SetColumn(divider, 5);
-        toolbar.Children.Add(divider);
-
-        AddButton(toolbar, 6, WorkspaceIcons.Minimize, "WorkspaceMinimize", "最小化", () =>
+        _minimize = ChromeButton(WorkspaceIcons.Minimize, "WorkspaceMinimize", "最小化", () =>
         {
             ShowInTaskbar = true;
             WindowState = WindowState.Minimized;
@@ -105,9 +84,9 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         {
             if (e.Property == WindowStateProperty) ShowInTaskbar = WindowState == WindowState.Minimized;
         };
-        _maximize = AddButton(toolbar, 7, WorkspaceIcons.Maximize, "WorkspaceMaximize", "最大化", maximize);
-        var close = AddButton(toolbar, 8, WorkspaceIcons.Close, "WorkspaceHide", "隐藏窗口", hide);
-        close.Classes.Add("danger");
+        Grid.SetColumn(_minimize, 2);
+        toolbar.Children.Add(_minimize);
+        UpdateChrome(workspace.State.Compact);
 
         var titleBar = new Border
         {
@@ -134,6 +113,11 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         _sync.Classes.Add("chrome");
         AutomationProperties.SetAutomationId(_sync, "WorkspaceSyncStatus");
         _sync.Click += (_, _) => syncStatus();
+        _syncNow = ChromeButton(WorkspaceIcons.Sync, "WorkspaceSyncNow", "立即同步日程和待办 (F5)", _refresh);
+        var statusBar = new DockPanel();
+        DockPanel.SetDock(_syncNow, Dock.Left);
+        statusBar.Children.Add(_syncNow);
+        statusBar.Children.Add(_sync);
         SetSyncStatus("未同步");
 
         var footer = new Border
@@ -141,7 +125,7 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
             BorderThickness = new Thickness(0, 1, 0, 0),
             MinHeight = 26,
             Padding = new Thickness(5, 1, 20, 1),
-            Child = _sync
+            Child = statusBar
         };
         footer.Bind(Border.BackgroundProperty, footer.GetResourceObservable("HeaderBrush"));
         footer.Bind(Border.BorderBrushProperty, footer.GetResourceObservable("BorderBrush"));
@@ -192,27 +176,10 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         baseStyle.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension("MutedForegroundBrush")));
         Styles.Add(baseStyle);
 
-        var activeStyle = new Style(x => x.OfType<Button>().Class("chrome").Class("active"));
-        activeStyle.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension("AccentTextBrush")));
-        Styles.Add(activeStyle);
-
         var hoverStyle = new Style(x => x.OfType<Button>().Class("chrome").Class(":pointerover"));
         hoverStyle.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
         Styles.Add(hoverStyle);
 
-        var activeHoverStyle = new Style(x => x.OfType<Button>().Class("chrome").Class("active").Class(":pointerover"));
-        activeHoverStyle.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension("AccentTextBrush")));
-        Styles.Add(activeHoverStyle);
-
-        var dangerHoverStyle = new Style(x => x.OfType<Button>().Class("chrome").Class("danger").Class(":pointerover"));
-        dangerHoverStyle.Setters.Add(new Setter(BackgroundProperty, CloseHoverBrush));
-        dangerHoverStyle.Setters.Add(new Setter(ForegroundProperty, Brushes.White));
-        Styles.Add(dangerHoverStyle);
-
-        var dangerPressedStyle = new Style(x => x.OfType<Button>().Class("chrome").Class("danger").Class(":pressed"));
-        dangerPressedStyle.Setters.Add(new Setter(BackgroundProperty, ClosePressedBrush));
-        dangerPressedStyle.Setters.Add(new Setter(ForegroundProperty, Brushes.White));
-        Styles.Add(dangerPressedStyle);
     }
 
     private static Control CreateBrandMark()
@@ -259,7 +226,7 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         { _addEvent(); e.Handled = true; }
         else if (!e.Handled && e.Key == Key.T && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
         { _addTodo(); e.Handled = true; }
-        else if (!e.Handled && e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None)
+        else if (!e.Handled && e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None && _syncNow.IsEnabled)
         { _refresh(); e.Handled = true; }
         base.OnKeyDown(e);
     }
@@ -277,50 +244,29 @@ internal sealed class WorkspaceWindow : Window, ICalendarWindow
         button.VerticalContentAlignment = VerticalAlignment.Center;
     }
 
-    private static Button AddButton(Grid grid, int column, string geometry, string id, string name, Action action)
+    private static Button ChromeButton(string geometry, string id, string name, Action action)
     {
         var button = new Button();
         StyleChromeButton(button);
         AutomationProperties.SetAutomationId(button, id);
         WorkspaceIcons.Set(button, geometry, name);
         button.Click += (_, _) => action();
-        Grid.SetColumn(button, column);
-        grid.Children.Add(button);
         return button;
     }
 
-    public bool IsPositionLocked
-    {
-        get => _locked;
-        set
-        {
-            _locked = value;
-            _lock.Classes.Set("active", value);
-            WorkspaceIcons.Set(_lock, value ? WorkspaceIcons.Locked : WorkspaceIcons.Unlocked, value ? "解锁位置" : "锁定位置");
-            ToolTip.SetTip(_dragArea, value ? WindowDrag.LockedHint : null);
-        }
-    }
+    public bool IsPositionLocked => false;
 
     public IReadOnlyList<PixelRect> DragAreas => WindowDrag.ScreenRects(this, _dragArea);
 
-    public void SetSyncStatus(string status)
+    public void SetSyncStatus(string status, bool syncing = false)
     {
+        _syncNow.IsEnabled = !syncing;
         _sync.Content = status;
         AutomationProperties.SetName(_sync, $"同步状态：{status}");
     }
 
-    public void UpdateChrome(bool compact, WindowMode mode)
+    public void UpdateChrome(bool compact)
     {
-        _maximize.IsVisible = !compact;
-        var maximized = WindowState == WindowState.Maximized;
-        WorkspaceIcons.Set(_maximize, maximized ? WorkspaceIcons.Restore : WorkspaceIcons.Maximize, maximized ? "还原" : "最大化");
-        var (icon, name) = mode switch
-        {
-            WindowMode.Desktop => (WorkspaceIcons.Desktop, "桌面"),
-            WindowMode.Topmost => (WorkspaceIcons.Pin, "置顶"),
-            _ => (WorkspaceIcons.Normal, "普通")
-        };
-        _mode.Classes.Set("active", mode == WindowMode.Topmost);
-        WorkspaceIcons.Set(_mode, icon, $"窗口模式：{name}（点击切换）");
+        CanMinimize = _minimize.IsVisible = !compact;
     }
 }

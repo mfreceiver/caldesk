@@ -26,16 +26,12 @@ internal sealed class WorkspaceNavigation(DateOnly today)
         {
             WorkspaceMode.Month => Monday(month),
             WorkspaceMode.Week => Monday(day),
-            WorkspaceMode.Year => new DateOnly(day.Year, 1, 1),
-            WorkspaceMode.Quarter => month.AddMonths(-((day.Month - 1) % 3)),
             _ => day
         };
         var end = mode switch
         {
             WorkspaceMode.Month => start.AddDays(41),
             WorkspaceMode.Week => start.AddDays(6),
-            WorkspaceMode.Year => start.AddYears(1).AddDays(-1),
-            WorkspaceMode.Quarter => start.AddMonths(3).AddDays(-1),
             _ => day
         };
         return new(mode, day, start, end);
@@ -58,9 +54,7 @@ internal sealed class WorkspaceNavigation(DateOnly today)
         if (_follow)
         {
             var length = _desktop.End.DayNumber - _desktop.Start.DayNumber + 1;
-            _desktop = (_desktop.Mode == WorkspaceMode.Tasks ? Calendar(WorkspaceMode.Tasks, today) : List(today, length))
-                with
-            { Compact = true };
+            _desktop = List(today, length) with { Compact = true };
         }
     }
 
@@ -76,8 +70,6 @@ internal sealed class WorkspaceNavigation(DateOnly today)
         Select(s.Mode switch
         {
             WorkspaceMode.Month => s.Selected.AddMonths(direction),
-            WorkspaceMode.Quarter => s.Selected.AddMonths(3 * direction),
-            WorkspaceMode.Year => s.Selected.AddYears(direction),
             _ => s.Selected.AddDays(direction * (s.End.DayNumber - s.Start.DayNumber + 1))
         });
     }

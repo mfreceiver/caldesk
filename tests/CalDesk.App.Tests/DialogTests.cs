@@ -45,7 +45,7 @@ public sealed class DialogTests
     private static T Named<T>(TopLevel window, string name) where T : Control =>
         Assert.Single(window.GetVisualDescendants().OfType<T>(), control => control.Name == name);
 
-    private static T ByAutomationName<T>(TopLevel window, string name) where T : Control =>
+    private static T ByAutomationName<T>(Control window, string name) where T : Control =>
         Assert.Single(window.GetVisualDescendants().OfType<T>(), control => AutomationProperties.GetName(control) == name);
 
     private static Button ByText(TopLevel window, string content) =>
@@ -346,8 +346,44 @@ public sealed class DialogTests
         Dispatcher.UIThread.RunJobs();
         try
         {
-            var groups = window.GetVisualDescendants().OfType<HeaderedContentControl>().Select(control => control.Header as string).ToList();
-            Assert.Equal(["CalDAV 账户", "待办偏好", "日历管理", "桌面窗口", "默认属性", "显示"], groups);
+            var check = ByText(window, "检查更新");
+            Assert.True(check.IsEffectivelyVisible);
+            Assert.Same(vm.CheckUpdateCommand, check.Command);
+            Assert.False(ByText(window, "取消更新").IsEffectivelyVisible);
+            var groups = window.GetVisualDescendants().OfType<HeaderedContentControl>()
+                .Where(control => control is not Expander).ToList();
+            Assert.Equal(["常用设置", "账户与同步"], groups.Select(control => control.Header as string));
+            Assert.Contains(groups[0].GetVisualDescendants().OfType<CheckBox>(), box => box.Content as string == "开机启动");
+            var sections = window.GetVisualDescendants().OfType<Expander>().ToList();
+            Assert.Equal(["日历与待办清单", "新建默认值"], sections.Select(section => section.Header as string));
+            Assert.All(sections, section => Assert.False(section.IsExpanded));
+
+            // The radio groups write back through EnumToBool.
+            Click(window, ByText(window, "深色"));
+            Assert.Equal(AppThemeMode.Dark, vm.Theme);
+            Click(window, ByText(window, "大（L）"));
+            Assert.Equal(FontSizeLevel.Large, vm.FontSize);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<RadioButton>(), r => r.GroupName == "WindowMode");
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "锁定位置"));
+
+            // The password box masks and feeds the view model.
+            var password = ByAutomationName<TextBox>(window, "密码");
+            Assert.NotEqual(default, password.PasswordChar);
+            password.Text = "secret";
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("secret", vm.Password);
+
+            sections[1].IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(vm.SelectedCalendar, ByAutomationName<ComboBox>(sections[1], "默认日历").SelectedItem);
+            Assert.Same(vm.DefaultTodoList, ByAutomationName<ComboBox>(sections[1], "默认待办清单").SelectedItem);
+            ByAutomationName<TextBox>(sections[1], "默认时长（分钟）").Text = "45";
+            sections[1].IsExpanded = false;
+            sections[0].IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("45", vm.DefaultDurationText);
+            Assert.Equal("secret", vm.Password);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(), box => box.Content as string == "日历显示待办");
 
             // One swatch per preset colour per calendar row.
             var swatches = window.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("swatch")).ToList();
@@ -356,23 +392,10 @@ public sealed class DialogTests
             // Clicking a swatch assigns its colour to the row.
             var first = swatches[0];
             var row = vm.CalendarRows[0];
+            first.BringIntoView();
+            Dispatcher.UIThread.RunJobs();
             Click(window, first);
             Assert.Equal((string)first.DataContext!, row.Color);
-
-            // The radio groups write back through EnumToBool.
-            Click(window, ByText(window, "深色"));
-            Assert.Equal(AppThemeMode.Dark, vm.Theme);
-            Click(window, ByText(window, "大（L）"));
-            Assert.Equal(FontSizeLevel.Large, vm.FontSize);
-            Click(window, ByText(window, "始终置顶"));
-            Assert.Equal(WindowMode.Topmost, vm.WindowMode);
-
-            // The password box masks and feeds the view model.
-            var password = ByAutomationName<TextBox>(window, "密码");
-            Assert.NotEqual(default, password.PasswordChar);
-            password.Text = "secret";
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal("secret", vm.Password);
         }
         finally
         {

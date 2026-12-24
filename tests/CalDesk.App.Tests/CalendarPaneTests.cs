@@ -108,18 +108,18 @@ public sealed class CalendarPointerRegressionTests
     }
 
     [AvaloniaFact]
-    public void YearOverview_RetainsReadableWidthInsideScrollViewer()
+    public void WeekTimeline_RetainsReadableWidthInsideScrollViewer()
     {
         var day = new DateOnly(2026, 12, 23);
         var pane = new CalendarPane();
         var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, _ => { }, _ => { }, () => { });
-        pane.Render(new WorkspaceState(WorkspaceMode.Year, day, day, day), new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>>(), [], [], [], new Dictionary<Guid, string>()), actions);
+        pane.Render(new WorkspaceState(WorkspaceMode.Week, day, day, day.AddDays(6)), new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>>(), [], [], [], new Dictionary<Guid, string>()), actions);
         var scroll = Assert.IsType<ScrollViewer>(pane.Content);
         var window = new Window { Width = 320, Height = 500, Content = pane };
         window.Show();
         try
         {
-            Assert.True(((Avalonia.Controls.Primitives.UniformGrid)scroll.Content!).Bounds.Width > scroll.Bounds.Width);
+            Assert.True(((Grid)scroll.Content!).Bounds.Width > scroll.Bounds.Width);
             Assert.True(scroll.Extent.Width > scroll.Viewport.Width);
         }
         finally { window.Close(); }

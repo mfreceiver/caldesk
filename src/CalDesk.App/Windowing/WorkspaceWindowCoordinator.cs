@@ -23,41 +23,41 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
     private bool _disposed;
 
     public WorkspaceWindowCoordinator(SettingsService settings, WorkspaceView view, Action checkDate,
-        Action openSettings, Action openSyncStatus, Action addEvent, Action addTodo, Action manualSync, IGadgetWindowPlatform? platform = null,
+        Action openSyncStatus, Action addEvent, Action addTodo, Action manualSync, IGadgetWindowPlatform? platform = null,
         Func<Action, IDebouncedAction>? debounceFactory = null)
     {
         _settings = settings;
         _view = view;
         _checkDate = checkDate;
         _platform = platform ?? new Win32GadgetWindowPlatform();
-        _window = new WorkspaceWindow(view, ToggleLock, CycleMode, openSettings, openSyncStatus, ToggleMaximize, Hide, addEvent, addTodo, manualSync);
+        _window = new WorkspaceWindow(view, openSyncStatus, addEvent, addTodo, manualSync);
         _gadget = _platform.Attach(_window);
         _resize = new ResizeSession(_window, _gadget, CommitGeometry,
             frame => WindowBoundsGuard.ScalingOf(WindowBoundsGuard.ScreenOf(frame, _platform.Screens)?.Scaling ?? _window.RenderScaling), debounceFactory);
         _resize.ResizeEnded += OnResizeEnded;
         _platform.ScreensChanged += OnScreensChanged;
         _view.CompactChanged += SetCompact;
-        _window.Activated += (_, _) => { _checkDate(); if (EffectiveMode == WindowMode.Desktop) ReapplyWindowModes(); };
+        _window.Activated += (_, _) => _checkDate();
         _window.Opened += (_, _) => ClampLater();
         _window.ScalingChanged += (_, _) => ClampLater();
-        _window.Closing += (_, e) => { if (HideOnClose) { e.Cancel = true; Hide(); } };
+        _window.Closing += (_, e) =>
+        {
+            if (AllowExit || e.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown) return;
+            e.Cancel = true;
+            if (HideOnClose) Hide();
+        };
         _window.Closed += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
         _window.PropertyChanged += (_, e) =>
         {
-            if (e.Property == Avalonia.Controls.Window.WindowStateProperty && !_applying && !_settings.Current.WorkspaceCompact
-                && _window.WindowState is WindowState.Normal or WindowState.Maximized)
-            {
-                _settings.Current.ExpandedWorkspaceMaximized = _window.WindowState == WindowState.Maximized;
-                if (_window.WindowState == WindowState.Normal) ClampLater();
-                Save();
-                UpdateChrome();
-            }
+            if (e.Property == Avalonia.Controls.Window.WindowStateProperty && !_applying && _window.WindowState == WindowState.Normal)
+                ClampLater();
         };
     }
 
     public Window? VisibleWindow => _window.IsVisible && _window.WindowState != WindowState.Minimized ? _window : null;
     internal WorkspaceWindow Window => _window;
     public bool HideOnClose { get; set; }
+    public bool AllowExit { get; set; }
     public event EventHandler? ExitRequested;
 
     public void ShowInitialView(IClassicDesktopStyleApplicationLifetime desktop)
@@ -72,16 +72,14 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
 
     public void ApplySettings()
     {
-        _window.IsPositionLocked = _settings.Current.LockedPosition;
         ReapplyWindowModes();
-        UpdateChrome();
         Refresh();
     }
 
     public void ReapplyWindowModes()
     {
-        _window.ShowActivated = EffectiveMode != WindowMode.Desktop;
-        _gadget.ApplyMode(EffectiveMode);
+        _window.ShowActivated = true;
+        _gadget.ApplyMode(WindowMode.Normal);
         if (_window.IsVisible) ClampLater();
     }
 
@@ -91,17 +89,16 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
     public Task RefreshAsync() { Refresh(); return Task.CompletedTask; }
     public void Refresh() => _view.Refresh();
     public void SetSyncPartial(bool partial) => _view.SetSyncPartial(partial);
-    public void SetSyncStatus(string status) => _window.SetSyncStatus(status);
+    public void SetSyncStatus(string status, bool syncing = false) => _window.SetSyncStatus(status, syncing);
     public void RefreshAfterSync() { if (_resize.IsResizing) _refreshPending = true; else Refresh(); }
 
     private void Show()
     {
-        _window.ShowActivated = EffectiveMode != WindowMode.Desktop;
+        _window.ShowActivated = true;
         if (_window.WindowState == WindowState.Minimized)
-            _window.WindowState = !_settings.Current.WorkspaceCompact && _settings.Current.ExpandedWorkspaceMaximized
-                ? WindowState.Maximized : WindowState.Normal;
+            _window.WindowState = WindowState.Normal;
         if (!_window.IsVisible) _window.Show();
-        _gadget.ApplyMode(EffectiveMode);
+        _gadget.ApplyMode(WindowMode.Normal);
         _gadget.ApplyAppearance();
         _gadget.Activate();
         ClampLater();
@@ -109,7 +106,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
 
     private void Hide()
     {
-        if (!HideOnClose) { _window.Close(); return; }
+        if (!HideOnClose) return;
         _resize.CommitNow();
         _window.Hide();
     }
@@ -129,9 +126,6 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         if (!compact && _window.IsVisible) _gadget.Activate();
         Save();
     }
-
-    private WindowMode EffectiveMode => _settings.Current.WindowMode == WindowMode.Desktop && !_settings.Current.WorkspaceCompact
-        ? WindowMode.Normal : _settings.Current.WindowMode;
 
     private WorkspaceGeometry Geometry => _settings.Current.WorkspaceCompact
         ? _settings.Current.CompactWorkspaceGeometry : _settings.Current.ExpandedWorkspaceGeometry;
@@ -169,7 +163,8 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
             var geometry = Geometry;
             var metrics = WindowMetrics.Snapshot(_window);
             var currentScreen = WindowBoundsGuard.ScreenOf(metrics.FrameRect(_window.Position), _platform.Screens);
-            _window.Width = Valid(geometry.Width) ?? (compact ? 340 : 1200);
+            _window.MinWidth = compact ? 320 : 760;
+            _window.Width = Math.Max(_window.MinWidth, Valid(geometry.Width) ?? (compact ? 340 : 1200));
             _window.Height = Valid(geometry.Height) ?? (compact ? 520 : 800);
             if (geometry.LeftPx is { } x && geometry.TopPx is { } y) _window.Position = new PixelPoint(x, y);
             else if (!compact && currentScreen is { } screen)
@@ -185,9 +180,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
                 geometry.TopPx = placed.Y;
                 Save();
             }
-            _window.IsPositionLocked = _settings.Current.LockedPosition;
-            if (!compact && _settings.Current.ExpandedWorkspaceMaximized) _window.WindowState = WindowState.Maximized;
-            UpdateChrome();
+            _window.UpdateChrome(compact);
         }
         finally { _applying = false; }
         ClampLater();
@@ -210,10 +203,6 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         Save();
     }
 
-    private void ToggleLock() { _settings.Current.LockedPosition = !_settings.Current.LockedPosition; _window.IsPositionLocked = _settings.Current.LockedPosition; Save(); }
-    private void CycleMode() { _settings.Current.WindowMode = (WindowMode)(((int)_settings.Current.WindowMode + 1) % 3); ReapplyWindowModes(); UpdateChrome(); Save(); }
-    private void ToggleMaximize() { if (!_settings.Current.WorkspaceCompact) _window.WindowState = _window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; }
-    private void UpdateChrome() => _window.UpdateChrome(_settings.Current.WorkspaceCompact, _settings.Current.WindowMode);
     private void Save() => _settings.Save(_settings.Current);
     private void OnScreensChanged(object? sender, EventArgs e) =>
         Dispatcher.UIThread.Post(() => { RestorePreferredGeometry(); Clamp(); }, DispatcherPriority.Loaded);

@@ -20,6 +20,11 @@ public static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (OperatingSystem.IsWindows() && args.Length > 0)
+        {
+            try { if (!Services.AppUpdate.WaitForPrevious(args)) return ExitFailure; }
+            catch (Exception ex) { ShowFatalError("更新后启动失败", ex.Message); return ExitFailure; }
+        }
         var logPath = StartupLog.Init();
         StartupLog.Log($"Main: begin  log={logPath}");
         AppDomain.CurrentDomain.UnhandledException += LogUnhandledException;

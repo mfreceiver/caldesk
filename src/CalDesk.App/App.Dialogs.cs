@@ -85,7 +85,6 @@ public partial class App
 
         win.DataContext = vm;
         vm.RequestClose += win.Close;
-        vm.RequestSettings += () => _ = StartupLog.ObserveAsync(OpenSettingsAsync(), "Opening settings");
         await using var session = new TodoSession(Store.Todos, async ct => (await Store.Accounts.GetAllAsync(ct)).FirstOrDefault(), () => NotifyTodoChanged(), ct => RefreshTodosAsync(ct));
         using var discoveryCancellation = new CancellationTokenSource();
         var discovery = existing == null ? vm.InitializeTodosAsync(session, date, todo, discoveryCancellation.Token) : Task.CompletedTask;
@@ -234,6 +233,12 @@ public partial class App
             DialogChrome.Attach(win);
             var vm = new SettingsViewModel(Store, Settings, Credentials, ClientFactory, Sync, ApplyFontSize, ApplyTheme,
                 (message, title) => ConfirmDeletion(win, message, title));
+            vm.EnsureUpdateReady = () =>
+            {
+                if (_exiting || _desktop == null || _desktop.Windows.Any(w => w != win && w != _windows?.Window && w.IsVisible))
+                    throw new InvalidOperationException("请先关闭其他对话框，再安装更新。");
+            };
+            vm.RestartAfterUpdate = () => RequestExit(_desktop!);
             win.DataContext = vm;
             vm.RequestClose += win.Close;
             _settingsWindow = win;
@@ -252,6 +257,7 @@ public partial class App
             }
 
             await ShowDialogAsync(win);
+            if (_exiting) return;
             _windows?.ApplySettings();
             NotifyTodoChanged();
         }

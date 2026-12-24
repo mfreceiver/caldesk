@@ -6,7 +6,7 @@
         xmlns:core="using:CalDesk.Core.Services"
         xmlns:models="using:CalDesk.Core.Models"
         x:DataType="vm:SettingsViewModel"
-        Title="设置" Width="580" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
+        Title="设置" Width="600" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource SurfaceBrush}"
         FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
@@ -51,156 +51,223 @@
         <Style Selector="Button.swatch:pointerover /template/ Border#Ring">
             <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}" />
         </Style>
+        <Style Selector="Expander.settingsCard">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+        </Style>
+        <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="Background" Value="{DynamicResource HeaderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="12,8" />
+        </Style>
+        <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader:pointerover">
+            <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+        </Style>
+        <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader:pressed">
+            <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+        </Style>
     </Window.Styles>
 
     <!-- No border of its own: the native title bar and frame are the only chrome. The status line
          and the button bar stay visible; the content above scrolls (DialogBounds limits the height
          to the screen before the window is shown). -->
     <DockPanel Margin="16">
-        <!-- Status line and the button bar stay visible; the content above scrolls. -->
-        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource MutedForegroundBrush}"
-                       TextWrapping="Wrap" Margin="0,0,0,8" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="保存" Theme="{StaticResource CardPrimaryButton}" Command="{Binding SaveCommand}"
-                        Padding="20,6" Margin="0,0,8,0" IsDefault="True" />
-                <Button Content="关闭" Theme="{StaticResource CardButton}" IsEnabled="{Binding CanEdit}"
-                        Padding="20,6" IsCancel="True" Click="OnClose" />
+        <!-- Status line and save/close bar stay pinned at the bottom -->
+        <Border DockPanel.Dock="Bottom"
+                Margin="0,10,0,0"
+                Padding="0,10,0,0"
+                BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="0,1,0,0">
+            <StackPanel Spacing="8">
+                <TextBlock Text="{Binding StatusText}"
+                           Foreground="{DynamicResource MutedForegroundBrush}"
+                           FontSize="{DynamicResource FontSmall}"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding VersionLabel}" VerticalAlignment="Center" MaxWidth="175"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MutedForegroundBrush}"
+                                   FontSize="{DynamicResource FontSmall}" ToolTip.Tip="{Binding VersionLabel}" />
+                        <Button Content="检查更新" Theme="{StaticResource CardButton}" Command="{Binding CheckUpdateCommand}"
+                                IsVisible="{Binding !CheckUpdateCommand.IsRunning}" ToolTip.Tip="检查 GitHub 上的最新正式版" />
+                        <Button Content="取消更新" Theme="{StaticResource CardButton}" Command="{Binding CheckUpdateCancelCommand}"
+                                IsVisible="{Binding CheckUpdateCommand.IsRunning}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                        <Button Content="保存" Theme="{StaticResource CardPrimaryButton}" Command="{Binding SaveCommand}"
+                                Padding="20,6" IsDefault="True" />
+                        <Button Content="关闭" Theme="{StaticResource CardButton}" IsEnabled="{Binding CanEdit}"
+                                Padding="20,6" IsCancel="True" Click="OnClose" />
+                    </StackPanel>
+                </Grid>
             </StackPanel>
-        </StackPanel>
-        <ScrollViewer Theme="{StaticResource SlimScrollViewer}" VerticalScrollBarVisibility="Auto">
-            <Grid Margin="0,0,8,0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+        </Border>
 
-                <!-- ===== CalDAV 账户 ===== -->
-                <HeaderedContentControl Grid.Row="0" Header="CalDAV 账户" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10"
+        <ScrollViewer Theme="{StaticResource SlimScrollViewer}" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,8,0" Spacing="10">
+
+                <!-- ===== 常用设置（始终展开，供日常操作与 Win11 自动化直接访问） ===== -->
+                <HeaderedContentControl Header="常用设置" Theme="{StaticResource CardGroupBox}" Padding="12"
                                         IsEnabled="{Binding CanEdit}">
-                    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-                        <Grid Grid.Row="0" Margin="0,0,0,6" ColumnDefinitions="84,*">
+                    <StackPanel Spacing="10">
+                        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="76,*">
+                            <TextBlock Grid.Row="0" Text="主题" VerticalAlignment="Center" Margin="0,0,0,8" />
+                            <WrapPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                <RadioButton Content="跟随系统" GroupName="Theme" Margin="0,0,14,0" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.FollowSystem}, Mode=TwoWay}" />
+                                <RadioButton Content="浅色" GroupName="Theme" Margin="0,0,14,0" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Light}, Mode=TwoWay}" />
+                                <RadioButton Content="深色" GroupName="Theme" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Dark}, Mode=TwoWay}" />
+                            </WrapPanel>
+
+                            <TextBlock Grid.Row="1" Text="字号" VerticalAlignment="Center" Margin="0,0,0,8" />
+                            <WrapPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                <RadioButton Content="小（S）" GroupName="FontSize" Margin="0,0,14,0" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Small}, Mode=TwoWay}" />
+                                <RadioButton Content="中（M）" GroupName="FontSize" Margin="0,0,14,0" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Medium}, Mode=TwoWay}" />
+                                <RadioButton Content="大（L）" GroupName="FontSize" Theme="{StaticResource CardRadioButton}"
+                                             IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Large}, Mode=TwoWay}" />
+                            </WrapPanel>
+
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource BorderBrush}" />
+
+                        <CheckBox Content="开机启动" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding StartWithWindows}" />
+                    </StackPanel>
+                </HeaderedContentControl>
+
+                <!-- ===== 账户与同步（始终展开，供日常操作与 Win11 自动化直接访问） ===== -->
+                <HeaderedContentControl Header="账户与同步" Theme="{StaticResource CardGroupBox}" Padding="12"
+                                        IsEnabled="{Binding CanEdit}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="76,*">
                             <TextBlock Text="地址" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1" Theme="{StaticResource CardTextBox}" Text="{Binding ServerUrl}" AutomationProperties.Name="服务器地址" />
                         </Grid>
-                        <Grid Grid.Row="1" Margin="0,0,0,6" ColumnDefinitions="84,*">
+                        <Grid ColumnDefinitions="76,*">
                             <TextBlock Text="用户名" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1" Theme="{StaticResource CardTextBox}" Text="{Binding Username}" AutomationProperties.Name="用户名" />
                         </Grid>
-                        <Grid Grid.Row="2" Margin="0,0,0,6" ColumnDefinitions="84,*">
+                        <Grid ColumnDefinitions="76,*">
                             <TextBlock Text="密码" VerticalAlignment="Top" Margin="0,6,0,0" />
                             <!-- Stays empty on open; the hint says an empty box keeps the stored password. -->
-                            <StackPanel Grid.Column="1">
+                            <StackPanel Grid.Column="1" Spacing="3">
                                 <TextBox Name="PasswordBox" Theme="{StaticResource CardPasswordBox}" PasswordChar="●"
                                          AutomationProperties.Name="密码" TextChanged="OnPasswordChanged" />
                                 <TextBlock Text="{Binding PasswordHint}" FontSize="{DynamicResource FontSmall}"
-                                           Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                           Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Grid>
-                        <Grid Grid.Row="3" Margin="0,0,0,6" ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
                             <CheckBox Content="接受不安全的 TLS 连接" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding AcceptInsecureTls}" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <TextBlock Text="同步间隔（分钟）" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{DynamicResource MutedForegroundBrush}" />
-                                <TextBox Theme="{StaticResource CardTextBox}" Text="{Binding SyncIntervalText}" AutomationProperties.Name="同步间隔（分钟）" Width="54" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="同步间隔（分钟）" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" FontSize="{DynamicResource FontSmall}" />
+                                <TextBox Theme="{StaticResource CardTextBox}" Text="{Binding SyncIntervalText}" AutomationProperties.Name="同步间隔（分钟）" Width="58" />
                             </StackPanel>
                         </Grid>
-                        <WrapPanel Grid.Row="4" HorizontalAlignment="Right">
-                            <Button Content="全量重同步" Theme="{StaticResource CardButton}" Command="{Binding FullResyncCommand}" Padding="14,4" Margin="0,0,8,0" />
-                            <Button Content="取消全量重同步" Theme="{StaticResource CardButton}" Command="{Binding FullResyncCancelCommand}" Padding="14,4" Margin="0,0,8,0"
+                        <WrapPanel HorizontalAlignment="Right" Margin="0,2,0,0">
+                            <Button Content="全量重同步" Theme="{StaticResource CardButton}" Command="{Binding FullResyncCommand}" Padding="14,5" Margin="0,0,8,0" />
+                            <Button Content="取消全量重同步" Theme="{StaticResource CardButton}" Command="{Binding FullResyncCancelCommand}" Padding="14,5" Margin="0,0,8,0"
                                     IsVisible="{Binding FullResyncCommand.IsRunning}" />
-                            <Button Content="测试连接并发现日历" Theme="{StaticResource CardButton}" Command="{Binding TestConnectionCommand}" Padding="14,4" />
+                            <Button Content="测试连接并发现日历" Theme="{StaticResource CardButton}" Command="{Binding TestConnectionCommand}" Padding="14,5" />
                         </WrapPanel>
-                    </Grid>
-                </HeaderedContentControl>
-
-                <HeaderedContentControl Grid.Row="5" Header="待办偏好" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10" IsEnabled="{Binding CanEdit}">
-                    <StackPanel Spacing="6">
-                        <TextBlock Text="默认写入清单" />
-                        <ComboBox ItemsSource="{Binding TodoDefaultOptions}" SelectedItem="{Binding DefaultTodoList}" HorizontalAlignment="Stretch">
-                            <ComboBox.ItemTemplate><DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow"><TextBlock Text="{Binding Name}" /></DataTemplate></ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <CheckBox Content="日历显示待办" IsChecked="{Binding ShowTodosOnCalendar}" />
-                        <TextBlock Text="参与显示的清单" />
-                        <ItemsControl ItemsSource="{Binding TodoListRows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow"><CheckBox Content="{Binding Name}" IsChecked="{Binding IsVisible}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                     </StackPanel>
                 </HeaderedContentControl>
 
-                <!-- ===== 日历管理（隐藏 + 12 色声明式色板 §3.12） ===== -->
-                <HeaderedContentControl Grid.Row="1" Header="日历管理" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10"
-                                        IsEnabled="{Binding CanEdit}">
-                    <StackPanel>
-                        <TextBlock Text="勾选显示该日历，取消勾选即隐藏；点击色块为该日历配色。服务器上已不存在的日历可以移除。"
-                                   Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,6" TextWrapping="Wrap" />
-                        <ItemsControl ItemsSource="{Binding CalendarRows}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SettingsViewModel+CalendarRow">
-                                    <Grid Margin="0,4" ColumnDefinitions="*,Auto,Auto">
-                                        <StackPanel Grid.Column="0">
-                                            <CheckBox Content="{Binding DisplayName}" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding IsSelected}"
-                                                      VerticalAlignment="Center" FontSize="{DynamicResource FontBody}" />
-                                            <TextBlock Text="只读" Foreground="{DynamicResource MutedForegroundBrush}" IsVisible="{Binding IsReadOnly}" />
-                                            <TextBlock Text="服务器上不存在" Foreground="{DynamicResource WarningBrush}" IsVisible="{Binding IsMissingOnServer}" />
-                                        </StackPanel>
-                                        <ItemsControl Grid.Column="1" ItemsSource="{x:Static core:CalendarPalette.Presets}" Margin="8,0,0,0">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Orientation="Horizontal" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="x:String">
-                                                    <Button Classes.swatch="True" Width="20" Height="20" Margin="2,0" Cursor="Hand"
-                                                            Theme="{StaticResource SwatchButton}" ToolTip.Tip="{Binding}" Click="OnPickColor"
-                                                            AutomationProperties.Name="{Binding StringFormat='设置日历颜色 {0}'}"
-                                                            Classes.selected="{Binding Tag, RelativeSource={RelativeSource Self}}">
-                                                        <!-- Selected when this swatch is the row's colour. The row type is nested, which a compiled
-                                                             binding path cannot name, so the second binding is a reflection binding. -->
-                                                        <Button.Tag>
-                                                            <MultiBinding Converter="{StaticResource EqualsConverter}">
-                                                                <Binding />
-                                                                <ReflectionBinding Path="DataContext.Color" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
-                                                            </MultiBinding>
-                                                        </Button.Tag>
-                                                    </Button>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <Button Grid.Column="2" Content="移除" Theme="{StaticResource CardButton}" Margin="8,0,0,0"
-                                                ToolTip.Tip="该日历在服务器上已不存在。保存后从本机移除它的事项和未上传改动。"
-                                                IsVisible="{Binding IsMissingOnServer}"
-                                                Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).RemoveCalendarCommand}"
-                                                CommandParameter="{Binding}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                <!-- ===== 日历与待办清单（来源显隐及日历配色，默认折叠节省空间） ===== -->
+                <Expander Classes="settingsCard" Header="日历与待办清单" IsExpanded="False" IsEnabled="{Binding CanEdit}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="日历" FontWeight="SemiBold" />
+                            <TextBlock Text="勾选显示该日历，取消勾选即隐藏；点击色块为该日历配色。服务器上已不存在的日历可以移除。"
+                                       FontSize="{DynamicResource FontSmall}"
+                                       Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding CalendarRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SettingsViewModel+CalendarRow">
+                                        <Grid Margin="0,4" ColumnDefinitions="*,Auto,Auto">
+                                            <StackPanel Grid.Column="0" Spacing="1">
+                                                <CheckBox Content="{Binding DisplayName}" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding IsSelected}"
+                                                          VerticalAlignment="Center" FontSize="{DynamicResource FontBody}" />
+                                                <TextBlock Text="只读" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" IsVisible="{Binding IsReadOnly}" />
+                                                <TextBlock Text="服务器上不存在" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource WarningBrush}" IsVisible="{Binding IsMissingOnServer}" />
+                                            </StackPanel>
+                                            <ItemsControl Grid.Column="1" ItemsSource="{x:Static core:CalendarPalette.Presets}" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes.swatch="True" Width="20" Height="20" Margin="2,0" Cursor="Hand"
+                                                                Theme="{StaticResource SwatchButton}" ToolTip.Tip="{Binding}" Click="OnPickColor"
+                                                                AutomationProperties.Name="{Binding StringFormat='设置日历颜色 {0}'}"
+                                                                Classes.selected="{Binding Tag, RelativeSource={RelativeSource Self}}">
+                                                            <!-- Selected when this swatch is the row's colour. The row type is nested, which a compiled
+                                                                 binding path cannot name, so the second binding is a reflection binding. -->
+                                                            <Button.Tag>
+                                                                <MultiBinding Converter="{StaticResource EqualsConverter}">
+                                                                    <Binding />
+                                                                    <ReflectionBinding Path="DataContext.Color" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
+                                                                </MultiBinding>
+                                                            </Button.Tag>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Button Grid.Column="2" Content="移除" Theme="{StaticResource CardButton}" Margin="8,0,0,0" Padding="10,4"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip.Tip="该日历在服务器上已不存在。保存后从本机移除它的事项和未上传改动。"
+                                                    IsVisible="{Binding IsMissingOnServer}"
+                                                    Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).RemoveCalendarCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{DynamicResource BorderBrush}" />
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="待办清单" FontWeight="SemiBold" />
+                            <TextBlock Text="勾选要在待办栏显示的清单。"
+                                       FontSize="{DynamicResource FontSmall}"
+                                       Foreground="{DynamicResource MutedForegroundBrush}" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding TodoListRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow">
+                                        <CheckBox Content="{Binding Name}" Theme="{StaticResource CardCheckBox}"
+                                                  IsChecked="{Binding IsVisible}" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </StackPanel>
-                </HeaderedContentControl>
+                </Expander>
 
-                <!-- ===== 桌面窗口 ===== -->
-                <HeaderedContentControl Grid.Row="2" Header="桌面窗口" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10"
-                                        IsEnabled="{Binding CanEdit}">
-                    <Grid RowDefinitions="Auto,Auto,Auto">
-                        <Grid Grid.Row="0" Margin="0,0,0,6" ColumnDefinitions="84,*">
-                            <TextBlock Text="窗口模式" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <RadioButton Content="正常窗口" GroupName="WindowMode" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                             IsChecked="{Binding WindowMode, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:WindowMode.Normal}, Mode=TwoWay}" />
-                                <RadioButton Content="固定到桌面底层" GroupName="WindowMode" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                             IsChecked="{Binding WindowMode, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:WindowMode.Desktop}, Mode=TwoWay}" />
-                                <RadioButton Content="始终置顶" GroupName="WindowMode" Theme="{StaticResource CardRadioButton}"
-                                             IsChecked="{Binding WindowMode, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:WindowMode.Topmost}, Mode=TwoWay}" />
-                            </StackPanel>
-                        </Grid>
-                        <CheckBox Grid.Row="1" Content="锁定位置" Theme="{StaticResource CardCheckBox}" Margin="0,0,0,4" IsChecked="{Binding LockedPosition}" />
-                        <CheckBox Grid.Row="2" Content="开机启动" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding StartWithWindows}" />
-                    </Grid>
-                </HeaderedContentControl>
-
-                <!-- ===== 默认属性 ===== -->
-                <HeaderedContentControl Grid.Row="3" Header="默认属性" Theme="{StaticResource CardGroupBox}" Padding="10" Margin="0,0,0,10"
-                                        IsEnabled="{Binding CanEdit}">
-                    <Grid RowDefinitions="Auto,Auto">
-                        <Grid Grid.Row="0" Margin="0,0,0,6" ColumnDefinitions="84,*">
+                <!-- ===== 新建默认值（日历、时长、提醒、默认清单，默认折叠节省空间） ===== -->
+                <Expander Classes="settingsCard" Header="新建默认值" IsExpanded="False" IsEnabled="{Binding CanEdit}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="88,*">
                             <TextBlock Text="默认日历" VerticalAlignment="Center" />
                             <ComboBox Grid.Column="1" Theme="{StaticResource CardComboBox}" ItemsSource="{Binding Calendars}"
-                                      SelectedItem="{Binding SelectedCalendar}" AutomationProperties.Name="默认日历">
+                                      SelectedItem="{Binding SelectedCalendar}" HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="默认日历">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="models:CalendarInfo">
                                         <TextBlock Text="{Binding DisplayName}" />
@@ -208,44 +275,33 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                         </Grid>
-                        <Grid Grid.Row="1" ColumnDefinitions="*,*">
-                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                <TextBlock Text="默认时长（分钟）" Foreground="{DynamicResource MutedForegroundBrush}" />
+
+                        <Grid ColumnDefinitions="*,*">
+                            <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,8,0">
+                                <TextBlock Text="默认时长（分钟）" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" />
                                 <TextBox Theme="{StaticResource CardTextBox}" Text="{Binding DefaultDurationText}" AutomationProperties.Name="默认时长（分钟）" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="默认提醒（分钟）" Foreground="{DynamicResource MutedForegroundBrush}" />
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="默认提醒（分钟）" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" />
                                 <TextBox Theme="{StaticResource CardTextBox}" Text="{Binding DefaultReminderText}" AutomationProperties.Name="默认提醒（分钟）" />
                             </StackPanel>
                         </Grid>
-                    </Grid>
-                </HeaderedContentControl>
 
-                <!-- ===== 显示（主题 + 字号 S/M/L） ===== -->
-                <HeaderedContentControl Grid.Row="4" Header="显示" Theme="{StaticResource CardGroupBox}" Padding="10"
-                                        IsEnabled="{Binding CanEdit}">
-                    <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="84,*">
-                        <TextBlock Text="主题" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
-                            <RadioButton Content="跟随系统" GroupName="Theme" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.FollowSystem}, Mode=TwoWay}" />
-                            <RadioButton Content="浅色" GroupName="Theme" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Light}, Mode=TwoWay}" />
-                            <RadioButton Content="深色" GroupName="Theme" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Dark}, Mode=TwoWay}" />
-                        </StackPanel>
-                        <TextBlock Grid.Row="1" Text="字号" VerticalAlignment="Center" />
-                        <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
-                            <RadioButton Content="小（S）" GroupName="FontSize" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Small}, Mode=TwoWay}" />
-                            <RadioButton Content="中（M）" GroupName="FontSize" Margin="0,0,12,0" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Medium}, Mode=TwoWay}" />
-                            <RadioButton Content="大（L）" GroupName="FontSize" Theme="{StaticResource CardRadioButton}"
-                                         IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Large}, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
-                </HeaderedContentControl>
-            </Grid>
+                        <Grid ColumnDefinitions="88,*">
+                            <TextBlock Text="默认待办清单" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" Theme="{StaticResource CardComboBox}" ItemsSource="{Binding TodoDefaultOptions}"
+                                      SelectedItem="{Binding DefaultTodoList}" HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="默认待办清单">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SettingsViewModel+TodoListRow">
+                                        <TextBlock Text="{Binding Name}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
         </ScrollViewer>
     </DockPanel>
 </Window>

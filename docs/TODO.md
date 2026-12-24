@@ -53,3 +53,8 @@
 ## 测试稳定性
 
 - [ ] 排查并行测试中 TodoStoreTests.FailedMergeDoesNotChangeCache 偶发 SQLite 连接已释放。
+
+## 工作区整理
+
+- [ ] 更新旧版 Win11 非 batch3 场景的设置操作，展开「日历与待办清单」和「新建默认值」后再校验。
+- [ ] Win11 batch3 重新设计原置顶、桌面、锁定、最大化用例，验证两种形态仅普通可移动、综合窗最小化和托盘退出。

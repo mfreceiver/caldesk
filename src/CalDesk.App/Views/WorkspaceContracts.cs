@@ -3,7 +3,7 @@ using CalDesk.Core.Models;
 
 namespace CalDesk.App.Views;
 
-internal enum WorkspaceMode { Month, Week, Day, List, Tasks, Quarter, Year }
+internal enum WorkspaceMode { Month, Week, Day, List, Tasks }
 
 internal sealed record WorkspaceState(WorkspaceMode Mode, DateOnly Selected, DateOnly Start, DateOnly End,
     bool Compact = false, bool Sidebar = false, bool IncludeEvents = true, bool IncludeTasks = true);
@@ -15,7 +15,6 @@ internal sealed record WorkspaceData(IReadOnlyDictionary<DateOnly, IReadOnlyList
     IReadOnlyDictionary<Guid, string> Notes, bool Partial = false, bool HasAccount = true)
 {
     public CalendarInfo? PreferredList { get; init; }
-    public bool ShowOnCalendar { get; init; } = true;
     public IReadOnlyDictionary<Guid, Guid> EventCalendars { get; init; } = new Dictionary<Guid, Guid>();
 }
 

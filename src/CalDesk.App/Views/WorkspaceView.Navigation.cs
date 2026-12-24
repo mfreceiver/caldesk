@@ -1,9 +1,6 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
 
 namespace CalDesk.App.Views;
 
@@ -18,7 +15,7 @@ internal sealed partial class WorkspaceView
             case Key.Left when e.Source is not TextBox: Move(-1); break;
             case Key.Right when e.Source is not TextBox: Move(1); break;
             case Key.Home when e.Source is not TextBox: Select(LocalToday); break;
-            case >= Key.D1 and <= Key.D5:
+            case >= Key.D1 and <= Key.D4:
                 var date = State.Selected;
                 Switch(false);
                 Show((WorkspaceMode)(e.Key - Key.D1), date);
@@ -55,8 +52,7 @@ internal sealed partial class WorkspaceView
                     {
                         flyout.Hide();
                         var date = new DateOnly(year, value, Math.Min(State.Selected.Day, DateTime.DaysInMonth(year, value)));
-                        if (State.Mode == WorkspaceMode.Tasks) Show(WorkspaceMode.List, date, 3);
-                        else Select(date);
+                        Select(date);
                     }
                 });
                 button.Classes.Set("active", years ? value == State.Selected.Year : year == State.Selected.Year && value == State.Selected.Month);
@@ -68,8 +64,7 @@ internal sealed partial class WorkspaceView
                 if (picker.SelectedDate is not { } selected) return;
                 flyout.Hide();
                 var day = DateOnly.FromDateTime(selected);
-                if (State.Mode == WorkspaceMode.Tasks) Show(WorkspaceMode.List, day, 3);
-                else Select(day);
+                Select(day);
             };
             panel.Children.Add(picker);
             panel.Children.Add(Nav("回到今天", () => { flyout.Hide(); Select(LocalToday); }));
@@ -97,68 +92,5 @@ internal sealed partial class WorkspaceView
             Range(DateOnly.FromDateTime(a), DateOnly.FromDateTime(b));
         }));
         flyout.ShowAt(Ranges);
-    }
-
-    private void MiniMonth(DateOnly date)
-    {
-        Mini.Children.Clear();
-        var grid = new UniformGrid { Columns = 7 };
-        Mini.Children.Add(new TextBlock { Text = $"{date:yyyy年M月}", FontWeight = FontWeight.SemiBold });
-        Mini.Children.Add(grid);
-        foreach (var day in "一二三四五六日")
-            grid.Children.Add(new TextBlock { Text = day.ToString(), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6) });
-        var start = WorkspaceNavigation.Calendar(WorkspaceMode.Month, date).Start;
-        for (int i = 0; i < 42; i++)
-        {
-            var d = start.AddDays(i);
-            var button = Nav(d.Day.ToString(), () =>
-            {
-                if (State.Mode == WorkspaceMode.Tasks) Show(WorkspaceMode.List, d, 1);
-                else Select(d);
-            });
-            button.Padding = new Thickness(0, 4);
-            button.MinWidth = 0;
-            button.Opacity = d.Month == date.Month ? 1 : .55;
-            button.Classes.Set("active", d == date);
-            if (d == LocalToday) button.FontWeight = FontWeight.Bold;
-            grid.Children.Add(button);
-        }
-    }
-
-    private void ShowSources(WorkspaceData data)
-    {
-        Sources.Children.Clear();
-        void Group<T>(string title, IEnumerable<(T key, string label, string? color)> items, HashSet<T> hidden)
-        {
-            Sources.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 6, 0, 2) });
-            foreach (var (key, label, color) in items)
-            {
-                var check = new CheckBox
-                {
-                    Content = label,
-                    IsChecked = !hidden.Contains(key),
-                    MinHeight = 28,
-                    HorizontalAlignment = HorizontalAlignment.Stretch
-                };
-                if (key is Guid id)
-                {
-                    var fill = WorkspaceColor.Fill(color, id);
-                    check.Classes.Add("calendarSource");
-                    check.Background = fill;
-                    check.Foreground = WorkspaceColor.Ink(fill.Color);
-                }
-                Avalonia.Automation.AutomationProperties.SetName(check, label);
-                ToolTip.SetTip(check, label);
-                check.Click += (_, _) =>
-                {
-                    if (check.IsChecked == true) hidden.Remove(key);
-                    else hidden.Add(key);
-                    Render();
-                };
-                Sources.Children.Add(check);
-            }
-        }
-        Group("我的日历", data.Calendars.Select(c => (c.Id, c.DisplayName, c.Color)), _hiddenCalendars);
-        Group("待办清单", data.Lists.Select(c => ((c.AccountId, c.RemoteUrl), c.DisplayName, c.Color)), _hiddenLists);
     }
 }

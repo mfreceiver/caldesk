@@ -2,87 +2,164 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="CalDesk.App.Views.WorkspaceView"
              x:ClassModifier="internal"
-             Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource ForegroundBrush}"
+             Background="{DynamicResource SurfaceBrush}"
+             Foreground="{DynamicResource ForegroundBrush}"
              FontSize="{DynamicResource FontBase}">
     <UserControl.Styles>
         <Style Selector="Button.nav">
             <Setter Property="Padding" Value="8,4"/>
             <Setter Property="MinWidth" Value="28"/>
+            <Setter Property="MinHeight" Value="28"/>
             <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.nav:pointerover">
+            <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}"/>
+        </Style>
+        <Style Selector="Button.nav:pressed">
+            <Setter Property="Background" Value="{DynamicResource PressedOverlayBrush}"/>
         </Style>
         <Style Selector="Button.nav.active">
             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
-        <Style Selector="CheckBox.calendarSource">
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Name="Row" CornerRadius="5" Background="Transparent" Padding="3,4">
-                        <Grid ColumnDefinitions="Auto,*">
-                            <Border Name="Marker" Width="16" Height="16" CornerRadius="5"
-                                    BorderBrush="{TemplateBinding Background}" BorderThickness="2"
-                                    Background="{TemplateBinding Background}">
-                                <Path Name="Tick" Data="M1,5 L4,8 L10,2" Width="11" Height="10"
-                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6"
-                                      StrokeLineCap="Round" StrokeJoin="Round"/>
-                            </Border>
-                            <TextBlock Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource ForegroundBrush}"
-                                       Text="{TemplateBinding Content}" TextTrimming="CharacterEllipsis"/>
-                        </Grid>
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-        </Style>
-        <Style Selector="CheckBox.calendarSource:unchecked /template/ Border#Marker">
-            <Setter Property="Background" Value="Transparent"/>
-        </Style>
-        <Style Selector="CheckBox.calendarSource:unchecked /template/ Path#Tick">
-            <Setter Property="IsVisible" Value="False"/>
-        </Style>
-        <Style Selector="CheckBox.calendarSource:pointerover /template/ Border#Row">
-            <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}"/>
+        <Style Selector="Button.nav.active:pointerover">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
         </Style>
     </UserControl.Styles>
-    <Grid RowDefinitions="Auto,Auto,Auto,*">
-        <Border Padding="10,7" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-            <DockPanel>
-                <Button x:Name="CompactAdd" AutomationProperties.AutomationId="WorkspaceNewEvent" DockPanel.Dock="Right" Classes="nav"/>
-                <WrapPanel Orientation="Horizontal">
-                    <Button x:Name="Prev" AutomationProperties.AutomationId="WorkspacePrev" Classes="nav" ToolTip.Tip="上一期 (Ctrl+←)"/>
-                    <Button x:Name="DateLabel" AutomationProperties.AutomationId="WorkspaceDate" Classes="nav" FontSize="15" FontWeight="SemiBold" ToolTip.Tip="选择日期 (Ctrl+G)"/>
-                    <Button x:Name="Next" AutomationProperties.AutomationId="WorkspaceNext" Classes="nav" ToolTip.Tip="下一期 (Ctrl+→)"/>
-                    <Button x:Name="Today" AutomationProperties.AutomationId="WorkspaceToday" Classes="nav" Content="今天"/>
-                    <Border x:Name="ModeBar" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="3" Margin="16,0,0,0">
-                        <StackPanel x:Name="Modes" Orientation="Horizontal" Spacing="2"/>
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Full-width warning banner (collapsed when healthy so both column headers align at Y=0) -->
+        <TextBlock x:Name="Warning"
+                   Grid.Row="0"
+                   Padding="12,6"
+                   Background="{DynamicResource HeaderBrush}"
+                   Foreground="{DynamicResource WarningBrush}"
+                   FontSize="{DynamicResource FontSmall}"
+                   TextWrapping="Wrap"
+                   IsVisible="False"/>
+
+        <!-- Two-column workspace: left schedule area + fixed right todo column -->
+        <Grid x:Name="Body" Grid.Row="1" ColumnDefinitions="*,Auto">
+            <!-- Left schedule column: unified header bar, compact quick tabs / list ranges, main view -->
+            <Grid Grid.Column="0" RowDefinitions="Auto,Auto,Auto,*">
+                <!-- Unified navigation header (height & bottom rule aligned with Right header) -->
+                <Border Grid.Row="0"
+                        MinHeight="46"
+                        Padding="10,6"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto,*">
+                        <Border x:Name="ModeBar"
+                                Background="{DynamicResource HeaderBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="2"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center">
+                            <StackPanel x:Name="Modes" Orientation="Horizontal" Spacing="2"/>
+                        </Border>
+                        <StackPanel x:Name="DateGroup" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="Prev"
+                                    AutomationProperties.AutomationId="WorkspacePrev"
+                                    Classes="nav"
+                                    Margin="0,0,2,0"
+                                    ToolTip.Tip="上一期 (Ctrl+←)"/>
+                            <!-- Width is fixed by code only in full mode so compact dates stay natural -->
+                            <Button x:Name="DateLabel"
+                                    AutomationProperties.AutomationId="WorkspaceDate"
+                                    Classes="nav"
+                                    FontSize="15"
+                                    FontWeight="SemiBold"
+                                    Padding="6,4"
+                                    HorizontalContentAlignment="Center"
+                                    ToolTip.Tip="选择日期 (Ctrl+G)"/>
+                            <Button x:Name="Next"
+                                    AutomationProperties.AutomationId="WorkspaceNext"
+                                    Classes="nav"
+                                    Margin="2,0,0,0"
+                                    ToolTip.Tip="下一期 (Ctrl+→)"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
+                            <Button x:Name="Today"
+                                    AutomationProperties.AutomationId="WorkspaceToday"
+                                    Classes="nav"
+                                    Content="今天"
+                                    Padding="6,4"/>
+                            <Button x:Name="NewEvent"
+                                    Theme="{StaticResource CardPrimaryButton}"
+                                    Content="新建日程"
+                                    Padding="8,5"
+                                    MinHeight="30"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="新建日程 (Ctrl+N)"
+                                    AutomationProperties.Name="新建日程"/>
+                            <Button x:Name="CompactAdd"
+                                    AutomationProperties.AutomationId="WorkspaceNewEvent"
+                                    Classes="nav"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Compact mode quick tabs -->
+                <UniformGrid x:Name="Quick" Grid.Row="1" Rows="1" Margin="8,6,8,2"/>
+
+                <!-- List mode range pills stay strictly in the left column so the right todo pane never shifts -->
+                <WrapPanel x:Name="Ranges" Grid.Row="2" Margin="10,6,10,2" Orientation="Horizontal"/>
+
+                <!-- Schedule view host (CalendarPane / AgendaPane) -->
+                <Grid x:Name="Main" Grid.Row="3"/>
+            </Grid>
+
+            <!-- Fixed right todo column with header aligned to the left navigation bar -->
+            <Border x:Name="Right"
+                    Grid.Column="1"
+                    Width="286"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1,0,0,0">
+                <Grid RowDefinitions="Auto,*">
+                    <Border Grid.Row="0"
+                            MinHeight="46"
+                            Padding="12,6"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0"
+                                       Text="待办"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ForegroundBrush}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="NewTodo"
+                                    Grid.Column="1"
+                                    Theme="{StaticResource CardButton}"
+                                    Content="新建待办"
+                                    Padding="10,5"
+                                    MinHeight="30"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="新建待办 (Ctrl+Shift+T)"
+                                    AutomationProperties.Name="新建待办"/>
+                        </Grid>
                     </Border>
-                </WrapPanel>
-            </DockPanel>
-        </Border>
-        <UniformGrid x:Name="Quick" Grid.Row="1" Rows="1" Margin="8,6,8,0"/>
-        <WrapPanel x:Name="Ranges" Grid.Row="1" Margin="12,5" Orientation="Horizontal"/>
-        <TextBlock x:Name="Warning" Grid.Row="2" Margin="12,3" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" IsVisible="False"/>
-        <Grid x:Name="Body" Grid.Row="3" ColumnDefinitions="Auto,*,Auto">
-            <Border x:Name="Left" Width="200" Padding="12" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource HeaderBrush}">
-                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Spacing="10">
-                        <Button x:Name="NewEvent" Theme="{StaticResource CardPrimaryButton}" Content="新建事项" HorizontalAlignment="Stretch"/>
-                        <Button x:Name="NewTodo" Theme="{StaticResource CardButton}" Content="新建待办" HorizontalAlignment="Stretch"/>
-                        <StackPanel x:Name="Mini"/>
-                        <StackPanel x:Name="Sources" Spacing="4"/>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-            <Grid Grid.Column="1" x:Name="Main"/>
-            <Border Grid.Column="2" x:Name="Right" Width="286" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource BorderBrush}">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="未完成待办" Margin="12,10,12,0" FontWeight="SemiBold"/>
-                    <ContentControl x:Name="Details" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-                </DockPanel>
+                    <ContentControl x:Name="Details"
+                                    Grid.Row="1"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch"/>
+                </Grid>
             </Border>
         </Grid>
     </Grid>

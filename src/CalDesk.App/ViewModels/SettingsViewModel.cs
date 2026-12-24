@@ -57,16 +57,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _acceptInsecureTls;
     [ObservableProperty] private string _syncIntervalText = "5";
 
-    [ObservableProperty] private bool _showTodosOnCalendar = true;
     [ObservableProperty] private TodoListRow? _defaultTodoList;
     public ObservableCollection<TodoListRow> TodoListRows { get; } = new();
     public ObservableCollection<TodoListRow> TodoDefaultOptions { get; } = new();
 
-    // ---- desktop window ----
-    [ObservableProperty]
-    private WindowMode _windowMode = WindowMode.Normal;
-
-    [ObservableProperty] private bool _lockedPosition;
     [ObservableProperty] private bool _startWithWindows;
 
     // ---- defaults ----
@@ -75,7 +69,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEdit))]
-    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(TestConnectionCommand), nameof(FullResyncCommand), nameof(RemoveCalendarCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(CheckUpdateCommand), nameof(TestConnectionCommand), nameof(FullResyncCommand), nameof(RemoveCalendarCommand))]
     private bool _isBusy;
 
     [ObservableProperty] private string _statusText = string.Empty;
@@ -123,7 +117,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (account != null)
         {
             var preference = TodoPreferenceService.ForAccount(_settings, account.Id);
-            ShowTodosOnCalendar = preference.ShowOnCalendar;
             _originalTodoDefault = preference.DefaultList;
             TodoDefaultOptions.Add(new TodoListRow(null, "不指定", false));
             foreach (var list in await _store.Todos.GetListsAsync(account.Id, CancellationToken.None))
@@ -147,8 +140,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         AcceptInsecureTls = _settings.AcceptInsecureTls;
         SyncIntervalText = _settings.SyncIntervalMinutes.ToString(CultureInfo.InvariantCulture);
 
-        WindowMode = _settings.WindowMode;
-        LockedPosition = _settings.LockedPosition;
         StartWithWindows = _settings.StartWithWindows;
 
         DefaultDurationText = _settings.DefaultDurationMinutes.ToString(CultureInfo.InvariantCulture);
@@ -345,8 +336,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task ApplySavedSettingsAsync(int interval, int duration, int reminder, ConnectionForm form)
     {
         var available = (await _store.Calendars.GetAllAsync()).Where(IsWritable).ToList();
-        _settings.WindowMode = WindowMode;
-        _settings.LockedPosition = LockedPosition;
         _settings.StartWithWindows = StartWithWindows;
         _settings.DefaultDurationMinutes = duration;
         _settings.DefaultReminderMinutes = reminder;
@@ -361,7 +350,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _settings.TodoPreferences[todoAccount] = new TodoPreferences
             {
                 DefaultList = DefaultTodoList?.Url,
-                ShowOnCalendar = ShowTodosOnCalendar,
+                ShowOnCalendar = old.ShowOnCalendar, // Preserve the legacy overlay preference for older versions.
                 VisibleLists = old.VisibleLists is null && TodoListRows.All(x => x.IsVisible) ? null : visible,
             };
         }
@@ -496,11 +485,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         return await _factory.CreateAsync(account);
     }
 
-    /// <summary>One row in the "日历管理" panel. Wraps a <see cref="CalendarInfo"/> and exposes
-    /// the two editable fields (<see cref="IsSelected"/>, <see cref="Color"/>) as bindable
-    /// properties. <see cref="ToCalendarInfo"/> produces an updated snapshot for upsert;
-    /// the caller passes the existing stored row so server-side fields (RemoteUrl, SyncToken,
-    /// etc.) are preserved.</summary>
     public sealed partial class TodoListRow(string? url, string name, bool visible) : ObservableObject
     {
         public string? Url { get; } = url;
@@ -508,6 +492,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         [ObservableProperty] private bool _isVisible = visible;
     }
 
+    /// <summary>One row in the "日历管理" panel. Wraps a <see cref="CalendarInfo"/> and exposes
+    /// the two editable fields (<see cref="IsSelected"/>, <see cref="Color"/>) as bindable
+    /// properties. <see cref="ToCalendarInfo"/> produces an updated snapshot for upsert;
+    /// the caller passes the existing stored row so server-side fields (RemoteUrl, SyncToken,
+    /// etc.) are preserved.</summary>
     public sealed partial class CalendarRow : ObservableObject
     {
         private readonly CalendarInfo _source;

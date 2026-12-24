@@ -21,6 +21,49 @@ public class SettingsIdentityTests
     }
 
     [Fact]
+    public async Task SourcesAndCreationDefaultsSurviveReopeningSettings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        var harness = fixture.Harness;
+        var account = harness.Account;
+        var calendar = fixture.Personal;
+        var work = new CalendarInfo { AccountId = account.Id, RemoteUrl = account.ServerUrl + "tasks/", DisplayName = "Tasks" };
+        var home = new CalendarInfo { AccountId = account.Id, RemoteUrl = account.ServerUrl + "home/", DisplayName = "Home", IsReadOnly = true };
+        await harness.Store.Todos.CacheListAsync(work, ct);
+        await harness.Store.Todos.CacheListAsync(home, ct);
+
+        var settings = new SettingsService(Path.Combine(Environment.CurrentDirectory, ".build", "settings-sources-" + Guid.NewGuid().ToString("N")));
+        settings.Current.TodoPreferences[account.Id] = new() { ShowOnCalendar = false };
+        var credentials = new TestCredentialStore();
+        SettingsViewModel Create() => new(harness.Store, settings, credentials, new CalDavClientFactory(credentials), harness.Runner,
+            _ => { }, _ => { }, (_, _) => false);
+        var vm = Create();
+        await vm.InitializeAsync();
+        vm.CalendarRows.Single(x => x.Id == harness.Calendar.Id).IsSelected = false;
+        vm.TodoListRows.Single(x => x.Url == home.RemoteUrl).IsVisible = false;
+        vm.SelectedCalendar = vm.Calendars.Single(x => x.Id == calendar.Id);
+        vm.DefaultTodoList = vm.TodoDefaultOptions.Single(x => x.Url == work.RemoteUrl);
+        vm.DefaultDurationText = "45";
+        vm.DefaultReminderText = "10";
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.False(TodoPreferenceService.ForAccount(settings.Load(), account.Id).ShowOnCalendar);
+        var reopened = Create();
+        await reopened.InitializeAsync();
+        Assert.False(reopened.CalendarRows.Single(x => x.Id == harness.Calendar.Id).IsSelected);
+        Assert.True(reopened.CalendarRows.Single(x => x.Id == calendar.Id).IsSelected);
+        Assert.False(reopened.TodoListRows.Single(x => x.Url == home.RemoteUrl).IsVisible);
+        Assert.True(reopened.TodoListRows.Single(x => x.Url == work.RemoteUrl).IsVisible);
+        Assert.DoesNotContain(reopened.Calendars, c => c.IsReadOnly || c.IsMissingOnServer);
+        Assert.DoesNotContain(reopened.TodoDefaultOptions, x => x.Url == home.RemoteUrl);
+        Assert.Equal(calendar.Id, reopened.SelectedCalendar?.Id);
+        Assert.Equal(work.RemoteUrl, reopened.DefaultTodoList?.Url);
+        Assert.Equal("45", reopened.DefaultDurationText);
+        Assert.Equal("10", reopened.DefaultReminderText);
+    }
+
+    [Fact]
     public async Task ChangingEmptyAccountRequiresNewPassword()
     {
         using var server = FakeCalDavServer.Start();
