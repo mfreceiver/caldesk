@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Versioning;
+using CalDesk.App.Diagnostics;
 
 namespace CalDesk.App.Services;
 
@@ -21,12 +22,43 @@ internal static class AppUpdate
 
     public static string DisplayVersion => typeof(AppUpdate).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
 
+    private static string? PortableExecutable =>
+        Environment.ProcessPath is { } path &&
+        string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) &&
+        !File.Exists(Path.Combine(AppContext.BaseDirectory, "CalDesk.dll")) ? path : null;
+
+    public static Task CleanupAfterStartupAsync() => OperatingSystem.IsWindows() && PortableExecutable is { } path
+        ? Task.Run(() => CleanupPrevious(path, CurrentVersion))
+        : Task.CompletedTask;
+
+    internal static void CleanupPrevious(string path, Version current)
+    {
+        var prefix = Path.GetFileName(path) + ".previous";
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(path)!, prefix + "*"))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var suffix = name[prefix.Length..];
+            if (suffix.Length != 0 && (suffix.Length != 33 || suffix[0] != '.' ||
+                !Guid.TryParseExact(suffix.AsSpan(1), "N", out _))) continue;
+            try
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                var info = FileVersionInfo.GetVersionInfo(file);
+                if (info.ProductName == "CalDesk" && new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart) < current)
+                    File.Delete(file);
+            }
+            catch (Exception ex)
+            {
+                StartupLog.Log(ex, "Cleaning up previous CalDesk executable");
+            }
+        }
+    }
+
     public static async Task InstallAsync(ReleaseClient client, AppRelease release, Action ensureReady,
         CancellationToken ct, IProgress<DownloadProgress> progress, Action verifying, Action installing)
     {
-        if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } path ||
-            !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) ||
-            File.Exists(Path.Combine(AppContext.BaseDirectory, "CalDesk.dll")))
+        if (!OperatingSystem.IsWindows() || PortableExecutable is not { } path)
             throw new InvalidOperationException("仅支持 Windows 单文件版原地更新。");
         if (release.Version <= CurrentVersion) throw new InvalidOperationException("只能安装更高版本。");
         var staged = path + "." + Guid.NewGuid().ToString("N") + ".download";

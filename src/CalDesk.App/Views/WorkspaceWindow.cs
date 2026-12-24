@@ -46,7 +46,7 @@ internal sealed class WorkspaceWindow : Window
 
         var toolbar = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
             MinHeight = 36
         };
 
@@ -70,9 +70,33 @@ internal sealed class WorkspaceWindow : Window
         titleHost.Children.Add(_dragArea);
         toolbar.Children.Add(titleHost);
 
+        _sync = new Button
+        {
+            Padding = new Thickness(3, 2, 6, 2),
+            MinHeight = 28,
+            ContentTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((text, _) =>
+                new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis }),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _sync.Bind(FontSizeProperty, _sync.GetResourceObservable("FontBody"));
+        _sync.Bind(ThemeProperty, _sync.GetResourceObservable("GhostButton"));
+        _sync.Classes.Add("chrome");
+        AutomationProperties.SetAutomationId(_sync, "WorkspaceSyncStatus");
+        _sync.Click += (_, _) => syncStatus();
+        _syncNow = ChromeButton(WorkspaceIcons.Sync, "WorkspaceSyncNow", "立即同步日程和待办 (F5)", _refresh);
+        var statusBar = new DockPanel();
+        DockPanel.SetDock(_syncNow, Dock.Left);
+        statusBar.Children.Add(_syncNow);
+        statusBar.Children.Add(_sync);
+        statusBar.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(statusBar, 1);
+        toolbar.Children.Add(statusBar);
+        SetSyncStatus("未同步");
+
         var formToggle = workspace.FormToggle;
         StyleChromeButton(formToggle);
-        Grid.SetColumn(formToggle, 1);
+        Grid.SetColumn(formToggle, 2);
         toolbar.Children.Add(formToggle);
 
         _minimize = ChromeButton(WorkspaceIcons.Minimize, "WorkspaceMinimize", "最小化", () =>
@@ -84,7 +108,7 @@ internal sealed class WorkspaceWindow : Window
         {
             if (e.Property == WindowStateProperty) ShowInTaskbar = WindowState == WindowState.Minimized;
         };
-        Grid.SetColumn(_minimize, 2);
+        Grid.SetColumn(_minimize, 3);
         toolbar.Children.Add(_minimize);
         UpdateChrome(workspace.State.Compact);
 
@@ -100,37 +124,6 @@ internal sealed class WorkspaceWindow : Window
         var root = new DockPanel();
         DockPanel.SetDock(titleBar, Dock.Top);
         root.Children.Add(titleBar);
-
-        _sync = new Button
-        {
-            Padding = new Thickness(7, 2),
-            MinHeight = 22,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _sync.Bind(FontSizeProperty, _sync.GetResourceObservable("FontBody"));
-        _sync.Bind(ThemeProperty, _sync.GetResourceObservable("GhostButton"));
-        _sync.Classes.Add("chrome");
-        AutomationProperties.SetAutomationId(_sync, "WorkspaceSyncStatus");
-        _sync.Click += (_, _) => syncStatus();
-        _syncNow = ChromeButton(WorkspaceIcons.Sync, "WorkspaceSyncNow", "立即同步日程和待办 (F5)", _refresh);
-        var statusBar = new DockPanel();
-        DockPanel.SetDock(_syncNow, Dock.Left);
-        statusBar.Children.Add(_syncNow);
-        statusBar.Children.Add(_sync);
-        SetSyncStatus("未同步");
-
-        var footer = new Border
-        {
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            MinHeight = 26,
-            Padding = new Thickness(5, 1, 20, 1),
-            Child = statusBar
-        };
-        footer.Bind(Border.BackgroundProperty, footer.GetResourceObservable("HeaderBrush"));
-        footer.Bind(Border.BorderBrushProperty, footer.GetResourceObservable("BorderBrush"));
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
 
         root.Children.Add(workspace);
 
@@ -262,11 +255,14 @@ internal sealed class WorkspaceWindow : Window
     {
         _syncNow.IsEnabled = !syncing;
         _sync.Content = status;
+        ToolTip.SetTip(_sync, status);
         AutomationProperties.SetName(_sync, $"同步状态：{status}");
     }
 
     public void UpdateChrome(bool compact)
     {
+        // Reserve the brand and a draggable region even at the minimum compact width.
+        _sync.MaxWidth = compact ? 144 : 420;
         CanMinimize = _minimize.IsVisible = !compact;
     }
 }

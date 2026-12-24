@@ -400,11 +400,12 @@ public sealed class WorkspaceNavigationTests
             }
             window.Width = 320;
             window.UpdateChrome(true);
+            window.SetSyncStatus("同步于·12:34");
             Save("desktop");
             Assert.Equal(window.FindResource(window.ActualThemeVariant, "HeaderBrush"), window.Background);
             var bars = window.GetVisualDescendants().OfType<Border>().Where(b => b.Background == window.Background && b.Child is Grid or DockPanel).ToArray();
             Assert.Contains(bars, b => b.Bounds.Width == window.ClientSize.Width && b.TranslatePoint(default, window)!.Value.Y == 0);
-            Assert.Contains(bars, b => b.Bounds.Width == window.ClientSize.Width && b.TranslatePoint(new Point(0, b.Bounds.Height), window)!.Value.Y == window.ClientSize.Height);
+
             var quick = view.FindControl<Avalonia.Controls.Primitives.UniformGrid>("Quick")!;
             Assert.Equal(new[] { "当天", "近3天", "近7天" }, quick.Children.OfType<Button>().Select(b => b.Content));
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b =>
@@ -418,7 +419,23 @@ public sealed class WorkspaceNavigationTests
             Assert.DoesNotContain(buttons, b => AutomationProperties.GetAutomationId(b) == "WorkspaceSettings");
             var sync = buttons.Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceSyncNow");
             var status = buttons.Single(b => AutomationProperties.GetAutomationId(b) == "WorkspaceSyncStatus");
-            Assert.True(sync.Bounds.Right <= status.Bounds.Left);
+            void AssertTitleLayout()
+            {
+                var drag = window.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "WorkspaceDragArea");
+                Assert.True(drag.Bounds.Width >= 100);
+                Assert.True(drag.TranslatePoint(new Point(drag.Bounds.Width, 0), sync)!.Value.X <= 0);
+                Assert.True(sync.TranslatePoint(new Point(sync.Bounds.Width, 0), status)!.Value.X <= 0);
+                Assert.True(status.TranslatePoint(new Point(status.Bounds.Width, 0), view.FormToggle)!.Value.X <= 0);
+                Assert.InRange(status.TranslatePoint(new Point(0, status.Bounds.Height / 2), view.FormToggle)!.Value.Y, 0, view.FormToggle.Bounds.Height);
+                Assert.Equal(window.ClientSize.Height, view.TranslatePoint(new Point(0, view.Bounds.Height), window)!.Value.Y);
+            }
+            AssertTitleLayout();
+            const string pending = "同步于·12:34 · 待上传：新增123/修改456/删除789";
+            window.SetSyncStatus(pending);
+            Dispatcher.UIThread.RunJobs();
+            AssertTitleLayout();
+            Assert.Equal(pending, ToolTip.GetTip(status));
+            window.SetSyncStatus("同步于·12:34");
             foreach (var id in new[] { "WorkspaceSyncNow", "WorkspaceMinimize", "WorkspaceToggle" })
             {
                 var button = window.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == id);
@@ -446,6 +463,7 @@ public sealed class WorkspaceNavigationTests
             window.UpdateChrome(false);
             Assert.Equal(WorkspaceMode.Month, view.State.Mode);
             Save("planner");
+            AssertTitleLayout();
             Assert.True(window.CanMinimize);
             Assert.False(window.CanMaximize);
             Assert.Equal(2, window.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Parent == view.FormToggle.Parent));

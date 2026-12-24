@@ -79,7 +79,7 @@ public sealed partial class SettingsViewModel
                 installing: () =>
                 {
                     InstallingUpdate = true;
-                    StatusText = $"正在备份当前版本并启动 {release.Version}…";
+                    StatusText = $"正在替换程序并启动 {release.Version}…";
                 });
             restart = true;
         }

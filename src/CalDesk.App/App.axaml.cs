@@ -146,6 +146,7 @@ public partial class App : Application
             _dayChangeWatcher.Start();
             _sync.Start();
             StartupLog.Log("Start: complete");
+            _ = StartupLog.ObserveAsync(AppUpdate.CleanupAfterStartupAsync(), "Cleaning up previous versions");
         }
         catch (Exception ex)
         {
