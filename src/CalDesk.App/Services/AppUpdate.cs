@@ -21,7 +21,8 @@ internal static class AppUpdate
 
     public static string DisplayVersion => typeof(AppUpdate).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
 
-    public static async Task InstallAsync(ReleaseClient client, AppRelease release, Action ensureReady, CancellationToken ct)
+    public static async Task InstallAsync(ReleaseClient client, AppRelease release, Action ensureReady,
+        CancellationToken ct, IProgress<DownloadProgress> progress, Action verifying, Action installing)
     {
         if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } path ||
             !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) ||
@@ -29,14 +30,16 @@ internal static class AppUpdate
             throw new InvalidOperationException("仅支持 Windows 单文件版原地更新。");
         if (release.Version <= CurrentVersion) throw new InvalidOperationException("只能安装更高版本。");
         var staged = path + "." + Guid.NewGuid().ToString("N") + ".download";
-        await client.DownloadAsync(release, staged, ct);
+        await client.DownloadAsync(release, staged, ct, progress);
         try
         {
+            verifying();
             var info = FileVersionInfo.GetVersionInfo(staged);
             if (info.ProductName != "CalDesk" || new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart) != release.Version)
                 throw new InvalidDataException("下载文件的产品或版本与发布信息不一致。");
             ct.ThrowIfCancellationRequested();
             ensureReady();
+            installing();
             await ReplaceAsync(path, staged, StartReplacementAsync);
         }
         finally { File.Delete(staged); }

@@ -1,3 +1,8 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using CalDesk.App.Views;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -42,6 +47,107 @@ public sealed class ReleaseClientTests : IDisposable
                 new { name = "CalDesk.exe", digest = "sha256:" + Digest, browser_download_url = "https://example.test/untrusted" }
             }
         });
+
+    private sealed class PendingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CheckShowsLiveProgressThenLeavesCancellationVisible()
+    {
+        using var fixture = new CalendarViewFixture();
+        var credentials = new TestCredentialStore();
+        var vm = new SettingsViewModel(fixture.Harness.Store, new SettingsService(_directory), credentials,
+            new CalDavClientFactory(credentials), fixture.Harness.Runner, _ => { }, _ => { }, (_, _) => false)
+        {
+            CreateUpdateClient = () => new HttpClient(new PendingHandler())
+        };
+        await vm.InitializeAsync();
+        var window = new SettingsWindow { DataContext = vm };
+        window.Show();
+        var task = vm.CheckUpdateCommand.ExecuteAsync(null);
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var bar = Assert.Single(window.GetVisualDescendants().OfType<ProgressBar>(), b => b.IsEffectivelyVisible);
+            Assert.True(bar.IsIndeterminate);
+            Assert.Contains("正在检查", vm.StatusText);
+            vm.ShowDownloadProgress(new(1048576, 4194304));
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(bar.IsIndeterminate);
+            Assert.Equal(25, bar.Value);
+            Assert.Contains("25%", vm.StatusText);
+            vm.ShowDownloadProgress(new(1048576, null));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(bar.IsIndeterminate);
+            Assert.Contains("MiB", vm.StatusText);
+            Assert.DoesNotContain("%", vm.StatusText);
+            vm.CheckUpdateCommand.Cancel();
+            await task;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(bar.IsEffectivelyVisible);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+                t => t.IsEffectivelyVisible && t.Text == "已取消更新。");
+            Assert.True(vm.CanEdit);
+        }
+        finally
+        {
+            vm.CheckUpdateCommand.Cancel();
+            await task;
+            window.Close();
+        }
+    }
+
+    private sealed class Recorder : IProgress<DownloadProgress>
+    {
+        public List<DownloadProgress> Samples { get; } = [];
+        public void Report(DownloadProgress value) => Samples.Add(value);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DownloadReportsBytesBeforeCompletion(bool knownLength)
+    {
+        var data = new byte[200000];
+        using var http = new HttpClient(new Handler(_ =>
+        {
+            var content = new ByteArrayContent(data);
+            if (!knownLength) content.Headers.ContentLength = null;
+            return content;
+        }));
+        var recorder = new Recorder();
+        await new ReleaseClient(http).DownloadAsync(new(Current, "", Convert.ToHexString(SHA256.HashData(data))),
+            Destination, TestContext.Current.CancellationToken, recorder);
+        Assert.InRange(recorder.Samples.First().Received, 1, data.Length - 1);
+        Assert.All(recorder.Samples, sample => Assert.Equal(knownLength ? data.LongLength : (long?)null, sample.Length));
+        if (knownLength) Assert.Equal(data.Length, recorder.Samples.Last().Received);
+    }
+
+    [Fact]
+    public async Task FailedCheckCanRetryAndReplaceErrorWithResult()
+    {
+        using var fixture = new CalendarViewFixture();
+        var credentials = new TestCredentialStore();
+        var attempts = 0;
+        var vm = new SettingsViewModel(fixture.Harness.Store, new SettingsService(_directory), credentials,
+            new CalDavClientFactory(credentials), fixture.Harness.Runner, _ => { }, _ => { }, (_, _) => false)
+        {
+            CreateUpdateClient = () => new HttpClient(new Handler(_ =>
+                ++attempts == 1 ? throw new HttpRequestException() : Metadata("v" + AppUpdate.CurrentVersion)))
+        };
+        await vm.InitializeAsync();
+        await vm.CheckUpdateCommand.ExecuteAsync(null);
+        Assert.Contains("检查网络", vm.StatusText);
+        Assert.True(vm.CheckUpdateCommand.CanExecute(null));
+        await vm.CheckUpdateCommand.ExecuteAsync(null);
+        Assert.Equal("没有更新的正式版。", vm.StatusText);
+    }
 
     [Fact]
     public async Task SettingsOnlyChecksOnCommandAndDecliningStopsBeforeDownload()

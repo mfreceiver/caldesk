@@ -93,10 +93,13 @@
                 BorderThickness="0,1,0,0">
             <StackPanel Spacing="8">
                 <TextBlock Text="{Binding StatusText}"
-                           Foreground="{DynamicResource MutedForegroundBrush}"
+                           Foreground="{DynamicResource ForegroundBrush}"
                            FontSize="{DynamicResource FontBody}"
                            TextWrapping="Wrap"
                            IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <ProgressBar Height="5" Minimum="0" Maximum="100" Value="{Binding UpdatePercent, Mode=OneWay}"
+                             Foreground="{DynamicResource AccentBrush}" AutomationProperties.Name="应用更新进度"
+                             IsIndeterminate="{Binding UpdateIndeterminate}" IsVisible="{Binding CheckUpdateCommand.IsRunning}" />
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="{Binding ShortVersionLabel}" VerticalAlignment="Center" MaxWidth="175"
@@ -105,6 +108,7 @@
                         <Button Content="检查更新" Theme="{StaticResource CardGhostButton}" Foreground="{DynamicResource AccentTextBrush}" Command="{Binding CheckUpdateCommand}"
                                 IsVisible="{Binding !CheckUpdateCommand.IsRunning}" ToolTip.Tip="检查 GitHub 上的最新正式版" />
                         <Button Content="取消更新" Theme="{StaticResource CardButton}" Command="{Binding CheckUpdateCancelCommand}"
+                                IsEnabled="{Binding !InstallingUpdate}"
                                 IsVisible="{Binding CheckUpdateCommand.IsRunning}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">

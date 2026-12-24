@@ -1,5 +1,6 @@
 using CalDesk.App.Diagnostics;
 using CalDesk.App.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace CalDesk.App.ViewModels;
@@ -12,12 +13,35 @@ public sealed partial class SettingsViewModel
     internal Action EnsureUpdateReady { get; set; } = () => throw new InvalidOperationException("当前环境无法安装更新。");
     internal Action? RestartAfterUpdate { get; set; }
 
+    [ObservableProperty] private double _updatePercent;
+    [ObservableProperty] private bool _updateIndeterminate = true;
+    [ObservableProperty] private bool _installingUpdate;
+
+    internal void ShowDownloadProgress(DownloadProgress progress)
+    {
+        const double mib = 1024 * 1024;
+        UpdateIndeterminate = progress.Length is null;
+        var received = progress.Received / mib;
+        if (progress.Length is > 0 and long length)
+        {
+            UpdatePercent = Math.Min(100, 100d * progress.Received / length);
+            StatusText = $"正在下载更新　{Math.Floor(UpdatePercent)}%　{received:F1} / {length / mib:F1} MiB";
+        }
+        else
+        {
+            StatusText = $"正在下载更新　已下载 {received:F1} MiB";
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanEdit), IncludeCancelCommand = true)]
     private async Task CheckUpdateAsync(CancellationToken ct)
     {
         if (IsBusy) return;
         IsBusy = true;
         var restart = false;
+        var downloading = false;
+        UpdateIndeterminate = true;
+        UpdatePercent = 0;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
@@ -37,9 +61,26 @@ public sealed partial class SettingsViewModel
             StatusText = $"发现新版本 {release.Version}。";
             if (!_confirm($"{VersionLabel} → {release.Version}\n\n{notes}\n\n下载并重启？未保存的设置将丢失。", "更新 CalDesk")) return;
             EnsureUpdateReady();
-            StatusText = $"正在下载并校验 {release.Version}…";
+            StatusText = $"正在连接下载服务器，准备下载 {release.Version}…";
+            downloading = true;
+            // Posted byte counts must never overwrite a later phase or a terminal message.
+            var progress = new Progress<DownloadProgress>(value =>
+            {
+                if (downloading) ShowDownloadProgress(value);
+            });
             timeout.CancelAfter(TimeSpan.FromMinutes(5));
-            await AppUpdate.InstallAsync(client, release, EnsureUpdateReady, timeout.Token);
+            await AppUpdate.InstallAsync(client, release, EnsureUpdateReady, timeout.Token, progress,
+                verifying: () =>
+                {
+                    downloading = false;
+                    UpdateIndeterminate = true;
+                    StatusText = "下载完成，正在核对产品和版本…";
+                },
+                installing: () =>
+                {
+                    InstallingUpdate = true;
+                    StatusText = $"正在备份当前版本并启动 {release.Version}…";
+                });
             restart = true;
         }
         catch (OperationCanceledException)
@@ -58,7 +99,12 @@ public sealed partial class SettingsViewModel
                 _ => "更新失败，请检查程序目录权限和磁盘空间，或手动安装正式版。"
             };
         }
-        finally { IsBusy = false; }
+        finally
+        {
+            downloading = false;
+            InstallingUpdate = false;
+            IsBusy = false;
+        }
         if (restart) RestartAfterUpdate?.Invoke();
     }
 }

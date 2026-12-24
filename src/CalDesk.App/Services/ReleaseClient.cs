@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace CalDesk.App.Services;
 
+internal readonly record struct DownloadProgress(long Received, long? Length);
+
 internal sealed record AppRelease(Version Version, string Notes, string Sha256);
 
 /// <summary>Only the official repository supplies release metadata and executable addresses.</summary>
@@ -40,7 +42,8 @@ internal sealed class ReleaseClient(HttpClient client)
         return new AppRelease(version, release.Body ?? "", digest[prefix.Length..].ToLowerInvariant());
     }
 
-    public async Task DownloadAsync(AppRelease release, string destination, CancellationToken ct)
+    public async Task DownloadAsync(AppRelease release, string destination, CancellationToken ct,
+        IProgress<DownloadProgress>? progress = null)
     {
         // Ignore URLs from the release body and asset metadata. Only GitHub's own download
         // endpoint may redirect the request to its CDN.
@@ -59,6 +62,7 @@ internal sealed class ReleaseClient(HttpClient client)
         {
             await using var output = file;
             long total = 0;
+            long lastReport = 0;
             int read;
             while ((read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) != 0)
             {
@@ -67,6 +71,12 @@ internal sealed class ReleaseClient(HttpClient client)
                     throw new InvalidDataException("更新文件超过 128 MiB。");
                 hash.AppendData(buffer, 0, read);
                 await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                var now = Environment.TickCount64;
+                if (total == read || now - lastReport >= 100 || total == length)
+                {
+                    progress?.Report(new(total, length));
+                    lastReport = now;
+                }
             }
             ct.ThrowIfCancellationRequested();
             if (total == 0 || (length.HasValue && length != total)
