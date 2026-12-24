@@ -11,6 +11,9 @@ namespace CalDesk.App.Views;
 /// to its content. Enter saves (IsDefault), Esc and × cancel, unless a save is running.</summary>
 public partial class QuickAddWindow : Window
 {
+    public static readonly Avalonia.Data.Converters.FuncValueConverter<CalDesk.Core.Models.CalendarInfo, Avalonia.Media.IBrush> ListColor =
+        new(list => list == null ? Avalonia.Media.Brushes.Transparent : WorkspaceColor.ListMarker(list));
+
     private DateTime _lastStart = DateTime.Today;
     private DateTime _lastEnd = DateTime.Today;
 

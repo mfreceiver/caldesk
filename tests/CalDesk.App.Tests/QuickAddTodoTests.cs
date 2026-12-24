@@ -16,6 +16,40 @@ namespace CalDesk.App.Tests;
 
 public sealed class QuickAddTodoTests
 {
+    [Fact]
+    public async Task EmptyCacheLoadsOnceAndChoiceClearsTheHint()
+    {
+        using var fixture = new CalendarViewFixture();
+        var store = fixture.Harness.Store;
+        var account = new Account { ServerUrl = "https://example.test", Username = "a", CredentialTarget = "a" };
+        var ct = TestContext.Current.CancellationToken;
+        await store.Accounts.UpsertAsync(account, ct);
+        var calls = 0;
+        await using var session = new TodoSession(store.Todos, _ => Task.FromResult<Account?>(account), () => { }, async token =>
+        {
+            calls++;
+            foreach (var name in new[] { "one", "two" })
+                await store.Todos.CacheListAsync(new CalendarInfo { AccountId = account.Id, RemoteUrl = $"https://example.test/{name}/", DisplayName = name }, token);
+        });
+        var settings = new AppSettings();
+        QuickAddViewModel Create() => new(new EventService(store.Events, store.SyncOperations, store), settings, fixture.Harness.Runner, []);
+        var vm = Create();
+        await vm.InitializeTodosAsync(session, null, true, ct);
+        Assert.Equal(1, calls);
+        Assert.Equal(2, vm.TodoLists.Count);
+        Assert.Null(vm.SelectedTodoList);
+        var chosen = vm.TodoLists.Last();
+        vm.SelectedTodoList = chosen;
+        Assert.Null(vm.TodoHint);
+        vm.Title = "待办";
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.True(vm.TodoSaved);
+        var next = Create();
+        await next.InitializeTodosAsync(session, null, true, ct);
+        Assert.Equal(chosen.RemoteUrl, next.SelectedTodoList?.RemoteUrl);
+        Assert.Equal(1, calls);
+    }
+
     [AvaloniaFact]
     public async Task RefreshDoesNotRetargetDraftThroughComboBoxBinding()
     {
@@ -37,6 +71,9 @@ public sealed class QuickAddTodoTests
         var kind = window.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, "待办"));
         var title = window.FindControl<TextBox>("TitleBox")!;
         Assert.True(kind.IsChecked);
+        var list = window.FindControl<ComboBox>("TodoListCombo")!;
+        Assert.Equal(title.TranslatePoint(default, window)!.Value.X, list.TranslatePoint(default, window)!.Value.X, 1);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && Equals(b.Content, "刷新清单"));
         Assert.True(kind.TranslatePoint(new Point(0, kind.Bounds.Height), window)!.Value.Y <= title.TranslatePoint(default, window)!.Value.Y);
         Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "打开设置"));
         vm.SelectedTodoList = vm.TodoLists.Single(x => x.RemoteUrl == first.RemoteUrl);

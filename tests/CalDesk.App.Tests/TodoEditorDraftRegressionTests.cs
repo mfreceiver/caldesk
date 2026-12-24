@@ -30,11 +30,11 @@ public class TodoEditorDraftRegressionTests
         }
         finally { window.Close(); }
     }
-    private static TodoEditor Draft(string description)
+    internal static TodoEditor Draft(string description)
     {
         const string raw = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\nSUMMARY:a\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
         var item = (TodoItem)typeof(TodoItem).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [new RemoteEventEntry("/a", "\"v1\"", raw)])!;
-        return new TodoEditor(new CalendarInfo(), item) { Description = description };
+        return new TodoEditor(new CalendarInfo { DisplayName = "工作清单" }, item) { Title = "整理本周会议记录", Description = description };
     }
 
     private static T Field<T>(TodoEditorWindow window, string name) => (T)typeof(TodoEditorWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;

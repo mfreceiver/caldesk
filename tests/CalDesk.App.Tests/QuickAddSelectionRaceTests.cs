@@ -20,6 +20,37 @@ public sealed class QuickAddSelectionRaceTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [AvaloniaFact]
+    public async Task RetryAppearsOnlyAfterFailureAndPreservesDraft()
+    {
+        using var fixture = new CalendarViewFixture();
+        var store = fixture.Harness.Store;
+        var account = new Account { ServerUrl = "https://example.test", Username = "a", CredentialTarget = "a" };
+        await store.Accounts.UpsertAsync(account, Ct);
+        var calls = 0;
+        await using var session = new TodoSession(store.Todos, _ => Task.FromResult<Account?>(account), () => { }, async token =>
+        {
+            if (++calls == 1) throw new IOException();
+            await store.Todos.CacheListAsync(new CalendarInfo { AccountId = account.Id, RemoteUrl = "https://example.test/a/", DisplayName = "A" }, token);
+        });
+        var (window, vm, combo, save) = await OpenQuick(fixture, session);
+        try
+        {
+            var retry = Button(window, "重试");
+            Assert.True(retry.IsEffectivelyVisible);
+            Assert.False(save.IsEffectivelyEnabled);
+            Click(window, retry);
+            await vm.RefreshTodosCommand.ExecutionTask!;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, calls);
+            Assert.False(retry.IsEffectivelyVisible);
+            Assert.Equal("draft", vm.Title);
+            Assert.Equal("A", Assert.IsType<CalendarInfo>(combo.SelectedItem).DisplayName);
+            Assert.True(save.IsEffectivelyEnabled);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task SelectionMadeWhileRefreshIsPendingIsPreservedWhenResultsArrive()
     {
         using var fixture = new CalendarViewFixture();
@@ -32,7 +63,7 @@ public sealed class QuickAddSelectionRaceTests
         {
             StepSelection(window, combo);
             Assert.Equal(a.RemoteUrl, (combo.SelectedItem as CalendarInfo)?.RemoteUrl);
-            Click(window, Button(window, "刷新清单"));
+            _ = vm.RefreshTodosCommand.ExecuteAsync(null);
             Assert.True(vm.RefreshTodosCommand.IsRunning);
             StepSelection(window, combo);
             Assert.Equal(b.RemoteUrl, (combo.SelectedItem as CalendarInfo)?.RemoteUrl);

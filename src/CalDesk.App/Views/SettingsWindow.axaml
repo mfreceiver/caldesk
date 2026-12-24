@@ -12,31 +12,6 @@
         FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
 
     <Window.Resources>
-        <ControlTheme x:Key="SettingChoice" TargetType="RadioButton">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="8,6" Margin="2">
-                        <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}" />
-            </Style>
-            <Style Selector="^:checked">
-                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-            </Style>
-            <Style Selector="^:disabled">
-                <Setter Property="Opacity" Value="0.55" />
-            </Style>
-        </ControlTheme>
-
         <!-- §3.12 S3 colour swatch: a ring around the colour; the selected one shows the accent
              ring, the inner white stroke and the check (styles below). -->
         <ControlTheme x:Key="SwatchButton" TargetType="Button">
@@ -161,11 +136,11 @@
                             <TextBlock Grid.Row="0" Text="主题" VerticalAlignment="Center" Margin="0,0,0,8" />
                             <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Margin="0,0,0,8" Padding="1">
                                 <UniformGrid Rows="1">
-                                    <RadioButton Content="跟随系统" GroupName="Theme" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="跟随系统" GroupName="Theme" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.FollowSystem}, Mode=TwoWay}" />
-                                    <RadioButton Content="浅色" GroupName="Theme" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="浅色" GroupName="Theme" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Light}, Mode=TwoWay}" />
-                                    <RadioButton Content="深色" GroupName="Theme" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="深色" GroupName="Theme" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding Theme, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:AppThemeMode.Dark}, Mode=TwoWay}" />
                                 </UniformGrid>
                             </Border>
@@ -173,11 +148,11 @@
                             <TextBlock Grid.Row="1" Text="字号" VerticalAlignment="Center" Margin="0,0,0,8" />
                             <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Margin="0,0,0,8" Padding="1">
                                 <UniformGrid Rows="1">
-                                    <RadioButton Content="小（S）" GroupName="FontSize" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="小（S）" GroupName="FontSize" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Small}, Mode=TwoWay}" />
-                                    <RadioButton Content="中（M）" GroupName="FontSize" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="中（M）" GroupName="FontSize" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Medium}, Mode=TwoWay}" />
-                                    <RadioButton Content="大（L）" GroupName="FontSize" Theme="{StaticResource SettingChoice}"
+                                    <RadioButton Content="大（L）" GroupName="FontSize" Theme="{StaticResource CardChoice}"
                                                  IsChecked="{Binding FontSize, Converter={StaticResource EnumToBool}, ConverterParameter={x:Static m:FontSizeLevel.Large}, Mode=TwoWay}" />
                                 </UniformGrid>
                             </Border>

@@ -282,6 +282,31 @@
             <conv:DateEqualsConverter x:Key="DateEqualsConverter" />
             <conv:EnumToBoolConverter x:Key="EnumToBool" />
             <conv:EqualsConverter x:Key="EqualsConverter" />
+            <ControlTheme x:Key="CardChoice" TargetType="RadioButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="8,6" Margin="2">
+                            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Background" Value="{DynamicResource HoverOverlayBrush}" />
+                </Style>
+                <Style Selector="^:checked">
+                    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Style>
+                <Style Selector="^:disabled">
+                    <Setter Property="Opacity" Value="0.55" />
+                </Style>
+            </ControlTheme>
+
             <conv:MinimumWidthConverter x:Key="MinimumWidth" />
             <conv:RepeatOptionLabelConverter x:Key="RepeatOptionLabel" />
 

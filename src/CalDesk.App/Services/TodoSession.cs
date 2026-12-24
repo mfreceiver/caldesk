@@ -39,14 +39,14 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
         if (_refresh != null) await _refresh(ct);
     }
 
-    public async Task<IReadOnlyList<CalendarInfo>?> DiscoverAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<CalendarInfo>?> DiscoverAsync(CancellationToken ct, bool notifyEmpty = true)
     {
         if (_store != null)
         {
             var account = await _account!(ct);
             if (account == null) return null;
             var cached = await _store.GetListsAsync(account.Id, ct);
-            if (cached.Count == 0) _changed?.Invoke();
+            if (notifyEmpty && cached.Count == 0) _changed?.Invoke();
             return cached;
         }
         _client ??= await connect(ct);

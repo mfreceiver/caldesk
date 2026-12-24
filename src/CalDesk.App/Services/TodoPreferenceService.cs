@@ -13,7 +13,8 @@ public static class TodoPreferenceService
         if (selected != null)
             return lists.FirstOrDefault(x => x.AccountId == selected.AccountId && x.RemoteUrl == selected.RemoteUrl && Writable(x));
         if (lists.Count == 0) return null;
-        var preferred = ForAccount(settings, lists[0].AccountId).DefaultList;
+        var preferences = ForAccount(settings, lists[0].AccountId);
+        var preferred = preferences.DefaultList ?? preferences.LastUsedList;
         if (preferred != null)
             return lists.FirstOrDefault(x => x.RemoteUrl == preferred && Writable(x));
         var writable = lists.Where(Writable).Take(2).ToList();

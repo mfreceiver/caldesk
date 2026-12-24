@@ -41,7 +41,9 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private bool _todoUnconfirmed;
     internal bool TodoSaved { get; private set; }
     private CancellationToken _todoCancellation;
-    private bool _discoveringTodos;
+    [ObservableProperty] private bool _discoveringTodos;
+    [ObservableProperty] private bool _canRetryTodos;
+    [ObservableProperty] private string _listPlaceholder = "请选择清单";
     private bool _todoTargetInvalid;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced))]
@@ -71,29 +73,53 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     private async Task LoadTodosAsync(bool refresh)
     {
-        if (_todoSession == null || _discoveringTodos) return;
-        _discoveringTodos = true;
+        if (_todoSession == null || DiscoveringTodos) return;
+        DiscoveringTodos = true;
+        CanRetryTodos = false;
+        TodoHint = null;
+        ListPlaceholder = "正在加载清单…";
         try
         {
             if (refresh) await _todoSession.RefreshAsync(_todoCancellation);
-            var lists = await _todoSession.DiscoverAsync(_todoCancellation);
+            var lists = await _todoSession.DiscoverAsync(_todoCancellation, notifyEmpty: false);
+            if (!refresh && _todoSession.IsLocal && lists is { Count: 0 })
+            {
+                await _todoSession.RefreshAsync(_todoCancellation);
+                lists = await _todoSession.DiscoverAsync(_todoCancellation, notifyEmpty: false);
+            }
+            _todoCancellation.ThrowIfCancellationRequested();
             var previous = SelectedTodoList;
             var target = _todoTargetInvalid && previous == null ? null : TodoPreferenceService.ResolveTarget(_settings, lists ?? [], previous);
             if (previous != null && target == null) _todoTargetInvalid = true;
             TodoLists = lists?.Where(IsWritable).ToList() ?? [];
             SelectedTodoList = target;
             TodoNeedsSettings = lists == null;
-            TodoHint = lists == null ? "没有账户，请右键托盘图标，在「设置」中添加账户" : TodoLists.Count == 0
-                ? "请在 calwidget 建立独立清单后刷新" : SelectedTodoList == null ? "请选择有效的写入清单" : null;
+            CanRetryTodos = lists != null && TodoLists.Count == 0;
+            TodoHint = lists == null ? "请右键托盘图标，在设置中添加账户" :
+                CanRetryTodos ? "未找到可写清单，请检查连接和清单权限。" :
+                target == null && (_todoTargetInvalid || TodoPreferenceService.ForAccount(_settings, lists[0].AccountId).DefaultList != null)
+                    ? "原清单不可用，请重新选择。" : null;
         }
         catch (OperationCanceledException) when (_todoCancellation.IsCancellationRequested) { }
-        catch (Exception ex) { TodoNeedsSettings = false; TodoHint = TodoSession.ErrorMessage(ex); }
-        finally { _discoveringTodos = false; }
+        catch (Exception ex)
+        {
+            TodoNeedsSettings = false;
+            CanRetryTodos = true;
+            TodoHint = TodoSession.ErrorMessage(ex);
+        }
+        finally
+        {
+            DiscoveringTodos = false;
+            ListPlaceholder = TodoLists.Count == 0 ? "暂无可用清单" : "请选择清单";
+        }
     }
 
     partial void OnSelectedTodoListChanged(CalendarInfo? value)
     {
-        if (value != null && !_discoveringTodos) _todoTargetInvalid = false;
+        if (value == null || DiscoveringTodos) return;
+        _todoTargetInvalid = false;
+        TodoHint = null;
+        CanRetryTodos = false;
     }
 
     [RelayCommand] private void TodoToday() => TodoDue = DateTime.Today;
@@ -458,11 +484,11 @@ public sealed partial class QuickAddViewModel : ObservableObject
         if (!CanSave) return;
         if (IsTodo)
         {
-            if (_todoSession == null || SelectedTodoList == null) return;
+            if (_todoSession == null || SelectedTodoList is not { } destination) return;
             IsBusy = true;
             try
             {
-                await _todoSession.CreateAsync(SelectedTodoList, Title, TodoDue is { } due ? DateOnly.FromDateTime(due) : null, CancellationToken.None);
+                await _todoSession.CreateAsync(destination, Title, TodoDue is { } due ? DateOnly.FromDateTime(due) : null, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -472,6 +498,9 @@ public sealed partial class QuickAddViewModel : ObservableObject
             }
             finally { IsBusy = false; }
             TodoSaved = true;
+            var preferences = TodoPreferenceService.ForAccount(_settings, destination.AccountId);
+            preferences.LastUsedList = destination.RemoteUrl;
+            _settings.TodoPreferences[destination.AccountId] = preferences;
             RequestClose?.Invoke();
             return;
         }

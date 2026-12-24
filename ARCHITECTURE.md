@@ -87,3 +87,7 @@ SettingsViewModel 仅在用户点击时调用 App 层 ReleaseClient，使用与 
 ### 2026-12-24 工作区入口
 
 收缩窗口的「＋」和展开窗口的新建按钮共用 QuickAddWindow。新建待办的清单选择、草稿与写入由 QuickAddViewModel 负责。AgendaPane 展示列表，处理逐条勾选、编辑和改期。设置窗口只由托盘菜单打开，工作区底栏分别提供手动同步和同步状态。
+
+### 2026-12-24 新建待办与清单缓存
+
+QuickAddViewModel 先通过 TodoSession 读取账户的本地清单。缓存为空时等待既有同步协调器完成一次同步，再重读缓存。成功写入本地队列后，App 将清单地址按账户保存在 TodoPreferences 中。已选目标优先于账户默认值和上次写入记录，原目标不可用时必须重新选择。

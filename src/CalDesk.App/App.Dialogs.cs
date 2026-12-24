@@ -91,6 +91,7 @@ public partial class App
         await ShowDialogAsync(win);
         await discoveryCancellation.CancelAsync();
         await discovery;
+        if (vm.TodoSaved) Settings.Save(settings);
         await Windows.RefreshAsync();
     }
 

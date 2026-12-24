@@ -107,6 +107,7 @@ public sealed class WorkspaceGeometry
 /// <summary>Account-scoped task display and write preferences.</summary>
 public sealed class TodoPreferences
 {
+    public string? LastUsedList { get; set; }
     public string? DefaultList { get; set; }
     public bool ShowOnCalendar { get; set; } = true;
     public List<string>? VisibleLists { get; set; }

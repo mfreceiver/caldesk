@@ -16,7 +16,7 @@ public class TodoPreferenceTests
         var settings = new AppSettings();
         Assert.Same(one, TodoPreferenceService.ResolveTarget(settings, [one]));
         Assert.Null(TodoPreferenceService.ResolveTarget(settings, [one, two]));
-        settings.TodoPreferences[account] = new() { DefaultList = "two" };
+        settings.TodoPreferences[account] = new() { DefaultList = "two", LastUsedList = "one" };
         Assert.Same(two, TodoPreferenceService.ResolveTarget(settings, [one, two]));
         Assert.Null(TodoPreferenceService.ResolveTarget(settings, [one]));
         Assert.Null(TodoPreferenceService.ResolveTarget(settings, [one], two));
@@ -32,10 +32,11 @@ public class TodoPreferenceTests
             var account = Guid.NewGuid();
             var service = new SettingsService(directory);
             var settings = new AppSettings();
-            settings.TodoPreferences[account] = new() { DefaultList = "one", ShowOnCalendar = false, VisibleLists = ["two"] };
+            settings.TodoPreferences[account] = new() { DefaultList = "one", LastUsedList = "two", ShowOnCalendar = false, VisibleLists = ["two"] };
             service.SaveOrThrow(settings);
             var saved = new SettingsService(directory).Load().TodoPreferences[account];
             Assert.Equal("one", saved.DefaultList);
+            Assert.Equal("two", saved.LastUsedList);
             Assert.False(saved.ShowOnCalendar);
             Assert.Equal(["two"], saved.VisibleLists);
         }

@@ -9,6 +9,15 @@ namespace CalDesk.App.Views;
 
 internal static class WorkspaceColor
 {
+    public static IBrush ListMarker(CalendarInfo list)
+    {
+        // Local VTODO collections receive a new CalendarInfo.Id on each read.
+        var key = (uint)list.AccountId.GetHashCode();
+        foreach (var c in list.RemoteUrl) key = unchecked(key * 31 + c);
+        var palette = CalendarPalette.Presets;
+        return WorkspaceColor.Fill(list.Color ?? palette[(int)(key % palette.Count)], list.AccountId);
+    }
+
     public static ImmutableSolidColorBrush Fill(string? value, Guid calendar)
     {
         // CalDAV calendar-color uses trailing alpha. Keep event backgrounds opaque.

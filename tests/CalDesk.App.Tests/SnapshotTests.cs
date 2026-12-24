@@ -68,6 +68,16 @@ public sealed class SnapshotTests
             quickAdd.InitializeForCreate(fixture.Today, fixture.Work);
             app.ApplyTheme(AppThemeMode.Light);
             Save(new QuickAddWindow { DataContext = quickAdd }, Path.Combine(directory, "quickadd-Light-M.png"));
+            var todo = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, []);
+            todo.InitializeForCreate(fixture.Today, null);
+            todo.IsTodo = true;
+            todo.TodoLists = [fixture.Work];
+            todo.TodoDue = fixture.Today.ToDateTime(TimeOnly.MinValue);
+            Save(new QuickAddWindow { DataContext = todo }, Path.Combine(directory, "todo-empty.png"));
+            todo.SelectedTodoList = fixture.Work;
+            todo.Title = "整理本周会议记录";
+            Save(new QuickAddWindow { DataContext = todo, ConfirmDiscardTodo = () => true }, Path.Combine(directory, "todo.png"));
+            Save(new TodoEditorWindow(TodoEditorDraftRegressionTests.Draft("- [ ] 整理会议记录\n- [x] 收集资料")), Path.Combine(directory, "todo-editor.png"));
             quickAdd.MoreCommand.Execute(null);
             Save(new QuickAddWindow { DataContext = quickAdd }, Path.Combine(directory, "quickadd-Light-M-advanced.png"));
 
@@ -78,6 +88,7 @@ public sealed class SnapshotTests
             Save(new QuickAddWindow { DataContext = quickAdd }, Path.Combine(directory, "quickadd-Light-M-time-editing.png"));
             app.ApplyTheme(AppThemeMode.Dark);
             app.ApplyFontSize(FontSizeLevel.Large);
+            Save(new QuickAddWindow { DataContext = todo, ConfirmDiscardTodo = () => true }, Path.Combine(directory, "todo-dark.png"));
             Save(new QuickAddWindow { DataContext = quickAdd }, Path.Combine(directory, "quickadd-Dark-L.png"));
             app.ApplyFontSize(FontSizeLevel.Medium);
 

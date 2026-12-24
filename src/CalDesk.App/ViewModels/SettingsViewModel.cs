@@ -350,6 +350,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _settings.TodoPreferences[todoAccount] = new TodoPreferences
             {
                 DefaultList = DefaultTodoList?.Url,
+                LastUsedList = old.LastUsedList,
                 ShowOnCalendar = old.ShowOnCalendar, // Preserve the legacy overlay preference for older versions.
                 VisibleLists = old.VisibleLists is null && TodoListRows.All(x => x.IsVisible) ? null : visible,
             };
