@@ -38,7 +38,7 @@ public sealed class AgendaPaneTests
     }
 
     [AvaloniaFact]
-    public void SidebarGroupsByListIdentityKeepsDueOrderAndOffersHistoryAndBatch()
+    public void SidebarGroupsByListIdentityKeepsDueOrderAndOffersIndividualCompletion()
     {
         var work = new CalendarInfo { Id = Guid.Empty, AccountId = Guid.NewGuid(), RemoteUrl = "https://example.test/tasks/", DisplayName = "工作" };
         var home = new CalendarInfo { AccountId = Guid.NewGuid(), RemoteUrl = work.RemoteUrl, DisplayName = "家庭" };
@@ -68,14 +68,13 @@ public sealed class AgendaPaneTests
         work.Id = new Guid("00000001-0000-0000-0000-000000000000");
         pane.Render(state, data, actions);
         Assert.Equal(marker, WorkMarker());
-        Click("历史");
+        Click("已完成");
         pane.Render(state with { Selected = today.AddMonths(1) }, data, actions);
         Assert.NotNull(Find("完结"));
         Assert.Single(pane.GetLogicalDescendants().OfType<CheckBox>());
         Click("未完成");
-        Click("批量");
-        pane.GetLogicalDescendants().OfType<Button>().First(b => Equals(b.Content, "选择")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Click("完成所选");
+        Assert.DoesNotContain(pane.GetLogicalDescendants().OfType<Button>(), b => b.Content is "批量" or "选择" or "历史");
+        pane.GetLogicalDescendants().OfType<CheckBox>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(new[] { "会议" }, completed);
         pane.Render(state with { Sidebar = false, IncludeTasks = false }, data, actions);
         Assert.Empty(pane.GetLogicalDescendants().OfType<CheckBox>());
@@ -118,7 +117,7 @@ public sealed class AgendaPaneTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task BatchContinuesAfterRefreshRebuildsRows(bool revokePermission, bool failSecond)
+    public async Task IndividualCompletionRechecksPermissionsAfterRefresh(bool revokePermission, bool failSecond)
     {
         var list = new CalendarInfo { RemoteUrl = "https://example.test/tasks/" };
         var item = (TodoItem)typeof(TodoItem).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
@@ -148,12 +147,13 @@ public sealed class AgendaPaneTests
         try
         {
             pane.Render(state, data, actions);
-            foreach (var select in pane.GetLogicalDescendants().OfType<Button>().Where(x => Equals(ToolTip.GetTip(x), "选择以批量操作")).ToArray())
-                select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await (Task)typeof(AgendaPane).GetMethod("BatchAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(pane, [true])!;
+            CheckBox[] Checks() => pane.GetLogicalDescendants().OfType<CheckBox>().ToArray();
+            Checks()[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Yield();
+            Assert.Equal(!revokePermission, Checks()[1].IsEnabled);
+            if (!revokePermission) Checks()[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(revokePermission ? new[] { "a" } : new[] { "a", "b" }, calls);
-            pane.Render(state, data, actions);
-            Assert.Contains(pane.GetLogicalDescendants().OfType<TextBlock>(), x => x.Text?.StartsWith($"已处理 {(revokePermission || failSecond ? 1 : 2)} 项") == true && (!failSecond || x.Text.Contains("操作未能确认")));
+            if (failSecond) Assert.Contains(pane.GetLogicalDescendants().OfType<TextBlock>(), x => x.Text?.Contains("操作未能确认") == true);
         }
         finally { window.Close(); }
     }
@@ -177,7 +177,7 @@ public sealed class AgendaPaneTests
         try
         {
             pane.Render(state, data, actions);
-            Assert.False(pane.GetLogicalDescendants().OfType<Expander>().Single(x => x.Header?.ToString()?.StartsWith("无日期") == true).IsExpanded);
+            Assert.True(pane.GetLogicalDescendants().OfType<Expander>().Single(x => x.Header?.ToString()?.StartsWith("无日期") == true).IsExpanded);
             pane.Render(state, data with { Lists = [] }, actions);
             pane.Render(state, data, actions);
             var edit = pane.GetLogicalDescendants().OfType<TextBox>().Single(x => x.PlaceholderText == "任务标题");
@@ -224,7 +224,7 @@ public sealed class AgendaPaneTests
     }
 
     [AvaloniaFact]
-    public async Task HiddenSelectionIsNotCompleted()
+    public async Task ChangingRangeDoesNotCompleteHiddenTask()
     {
         var list = new CalendarInfo { RemoteUrl = "https://example.test/tasks/" };
         var item = (TodoItem)typeof(TodoItem).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
@@ -240,12 +240,11 @@ public sealed class AgendaPaneTests
         try
         {
             pane.Render(state, data, actions);
-            var select = pane.GetLogicalDescendants().OfType<Button>().Single(x => Equals(ToolTip.GetTip(x), "选择以批量操作"));
-            select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Contains(pane.GetLogicalDescendants().OfType<TextBlock>(), x => x.Text == "已选 1 项");
+            Assert.Single(pane.GetLogicalDescendants().OfType<CheckBox>());
+            Assert.DoesNotContain(pane.GetLogicalDescendants().OfType<Button>(), b => b.Content is "选择" or "完成所选");
             pane.Render(state with { Mode = WorkspaceMode.List }, data, actions);
-            var batch = (Task)typeof(AgendaPane).GetMethod("BatchAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(pane, [true])!;
-            await batch;
+            await Task.Yield();
+            Assert.Empty(pane.GetLogicalDescendants().OfType<CheckBox>());
             Assert.Equal(0, calls);
         }
         finally { window.Close(); }
@@ -263,7 +262,7 @@ public sealed class AgendaPaneTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BatchStopsWhenPaneHiddenOrDisabled(bool disable)
+    public async Task PendingCompletionDoesNotAffectOtherRowsWhenHiddenOrDisabled(bool disable)
     {
         var list = new CalendarInfo { RemoteUrl = "https://example.test/tasks/" };
         var item = (TodoItem)typeof(TodoItem).GetMethod("Parse", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
@@ -281,13 +280,11 @@ public sealed class AgendaPaneTests
         {
             pane.Render(new WorkspaceState(WorkspaceMode.Tasks, today, today, today), data,
                 new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDavClient?>(null)), _ => { }, _ => { }, _ => { }, _ => { }, () => { }));
-            foreach (var select in pane.GetLogicalDescendants().OfType<Button>().Where(x => Equals(ToolTip.GetTip(x), "选择以批量操作")).ToArray())
-                select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var batch = (Task)typeof(AgendaPane).GetMethod("BatchAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(pane, [true])!;
+            pane.GetLogicalDescendants().OfType<CheckBox>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(new[] { "a" }, calls);
             if (disable) host.IsEnabled = false; else pane.IsVisible = false;
             pending.SetResult();
-            await batch;
+            await Task.Yield();
             Assert.Equal(new[] { "a" }, calls);
         }
         finally { window.Close(); }

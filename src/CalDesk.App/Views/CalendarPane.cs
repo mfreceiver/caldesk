@@ -95,9 +95,9 @@ internal sealed partial class CalendarPane : UserControl
         {
             Text = day.Day.ToString(),
             VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = day == state.Selected || today ? FontWeight.Bold : FontWeight.Normal,
-            Opacity = day.Month == state.Selected.Month ? 1 : .5
+            FontWeight = day == state.Selected || today ? FontWeight.SemiBold : FontWeight.Normal
         };
+        number.Bind(ForegroundProperty, number.GetResourceObservable(day.Month == state.Selected.Month ? "ForegroundBrush" : "MutedForegroundBrush"));
         var border = new Border
         {
             Background = Brushes.Transparent,
@@ -130,20 +130,24 @@ internal sealed partial class CalendarPane : UserControl
     // The six week bands own the height. Content must never grow a band or center an oversized stack.
     private sealed class MonthRows : Panel
     {
-        private const double Header = 20, Row = 20, Pitch = 21;
-        private readonly TextBlock _more = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = .75 };
+        private double Row => Math.Max(20, Math.Ceiling(GetValue(TextBlock.FontSizeProperty) * 1.5));
+        private double Header => Row;
+        private double Pitch => Row + 1;
+        private readonly TextBlock _more = new() { VerticalAlignment = VerticalAlignment.Center };
         private readonly int _total;
 
         public MonthRows(TextBlock number, int total)
         {
             _total = total;
+            this.Bind(TextBlock.FontSizeProperty, this.GetResourceObservable("FontBase"));
             var header = new DockPanel { ClipToBounds = true };
             DockPanel.SetDock(_more, Dock.Right);
             header.Children.Add(_more);
             header.Children.Add(number);
             Children.Add(header);
-            number.Bind(TextBlock.FontSizeProperty, number.GetResourceObservable("FontBody"));
-            _more.Bind(TextBlock.FontSizeProperty, _more.GetResourceObservable("FontSmall"));
+            number.Bind(TextBlock.FontSizeProperty, number.GetResourceObservable("FontBase"));
+            _more.Bind(ForegroundProperty, _more.GetResourceObservable("MutedForegroundBrush"));
+            _more.Bind(TextBlock.FontSizeProperty, _more.GetResourceObservable("FontBody"));
         }
 
         public void AddRow(Button button, string title)
@@ -156,7 +160,7 @@ internal sealed partial class CalendarPane : UserControl
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            button.Bind(FontSizeProperty, button.GetResourceObservable("FontBody"));
+            button.Bind(FontSizeProperty, button.GetResourceObservable("FontBase"));
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Padding = new Thickness(3, 0);
             button.CornerRadius = new CornerRadius(3);
@@ -238,7 +242,7 @@ internal sealed partial class CalendarPane : UserControl
         var today = DateOnly.FromDateTime(DateTime.Today);
         var columns = new Grid();
         columns.Bind(Panel.BackgroundProperty, columns.GetResourceObservable("SurfaceBrush"));
-        columns.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(48)));
+        columns.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(58)));
         var dates = new List<DateOnly>();
         var headers = new List<Button>();
         var selectedFlags = new List<bool>();
@@ -286,7 +290,7 @@ internal sealed partial class CalendarPane : UserControl
                 Margin = new Thickness(0, 4, 8, 4),
                 IsHitTestVisible = false
             };
-            allDayLabel.Bind(TextBlock.FontSizeProperty, allDayLabel.GetResourceObservable("FontMicro"));
+            allDayLabel.Bind(TextBlock.FontSizeProperty, allDayLabel.GetResourceObservable("FontBody"));
             allDayLabel.Bind(TextBlock.ForegroundProperty, allDayLabel.GetResourceObservable("MutedForegroundBrush"));
             Grid.SetColumn(allDayLabel, 0);
             Grid.SetRow(allDayLabel, 1);
@@ -310,7 +314,7 @@ internal sealed partial class CalendarPane : UserControl
                 Margin = hour == 0 ? new Thickness(0, 2, 8, 0) : new Thickness(0, -8, 8, 0),
                 IsHitTestVisible = false
             };
-            label.Bind(TextBlock.FontSizeProperty, label.GetResourceObservable("FontMicro"));
+            label.Bind(TextBlock.FontSizeProperty, label.GetResourceObservable("FontBody"));
             label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("MutedForegroundBrush"));
             Grid.SetRow(label, hour + 2);
             columns.Children.Add(label);
@@ -398,7 +402,7 @@ internal sealed partial class CalendarPane : UserControl
             HorizontalAlignment = isSingleDay ? HorizontalAlignment.Left : HorizontalAlignment.Center,
             FontWeight = accentText ? FontWeight.SemiBold : FontWeight.Normal
         };
-        weekdayText.Bind(TextBlock.FontSizeProperty, weekdayText.GetResourceObservable(isSingleDay ? "FontBody" : "FontMicro"));
+        weekdayText.Bind(TextBlock.FontSizeProperty, weekdayText.GetResourceObservable("FontBody"));
         weekdayText.Bind(TextBlock.ForegroundProperty, weekdayText.GetResourceObservable(accentText ? "AccentTextBrush" : "MutedForegroundBrush"));
 
         var dateText = new TextBlock
@@ -408,7 +412,7 @@ internal sealed partial class CalendarPane : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             FontWeight = accentText ? FontWeight.SemiBold : FontWeight.Medium
         };
-        dateText.Bind(TextBlock.FontSizeProperty, dateText.GetResourceObservable(isSingleDay ? "FontBase" : "FontBody"));
+        dateText.Bind(TextBlock.FontSizeProperty, dateText.GetResourceObservable("FontBase"));
         dateText.Bind(TextBlock.ForegroundProperty, dateText.GetResourceObservable(
             isToday ? "OnAccentBrush"
             : isSelected ? "AccentTextBrush"
@@ -448,7 +452,7 @@ internal sealed partial class CalendarPane : UserControl
             if (isToday)
             {
                 var todayTag = new TextBlock { Text = "今天", VerticalAlignment = VerticalAlignment.Center };
-                todayTag.Bind(TextBlock.FontSizeProperty, todayTag.GetResourceObservable("FontMicro"));
+                todayTag.Bind(TextBlock.FontSizeProperty, todayTag.GetResourceObservable("FontBody"));
                 todayTag.Bind(TextBlock.ForegroundProperty, todayTag.GetResourceObservable("AccentTextBrush"));
                 var todayPill = new Border
                 {
@@ -544,7 +548,7 @@ internal sealed partial class CalendarPane : UserControl
             ClipToBounds = true
         };
         button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
-        button.Bind(FontSizeProperty, button.GetResourceObservable("FontSmall"));
+        button.Bind(FontSizeProperty, button.GetResourceObservable("FontBase"));
         WorkspaceColor.Paint(button, item, data);
         ToolTip.SetTip(button, item.TooltipText);
         button.Click += (_, _) => actions.EditEvent(item.EventId);

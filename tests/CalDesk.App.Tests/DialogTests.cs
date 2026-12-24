@@ -352,10 +352,10 @@ public sealed class DialogTests
             Assert.False(ByText(window, "取消更新").IsEffectivelyVisible);
             var groups = window.GetVisualDescendants().OfType<HeaderedContentControl>()
                 .Where(control => control is not Expander).ToList();
-            Assert.Equal(["常用设置", "账户与同步"], groups.Select(control => control.Header as string));
+            Assert.Equal(["常用设置"], groups.Select(control => control.Header as string));
             Assert.Contains(groups[0].GetVisualDescendants().OfType<CheckBox>(), box => box.Content as string == "开机启动");
             var sections = window.GetVisualDescendants().OfType<Expander>().ToList();
-            Assert.Equal(["日历与待办清单", "新建默认值"], sections.Select(section => section.Header as string));
+            Assert.Equal(["账户与同步", "日历与待办清单", "新建默认值"], sections.Select(section => section.Header as string));
             Assert.All(sections, section => Assert.False(section.IsExpanded));
 
             // The radio groups write back through EnumToBool.
@@ -366,6 +366,8 @@ public sealed class DialogTests
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<RadioButton>(), r => r.GroupName == "WindowMode");
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(), b => Equals(b.Content, "锁定位置"));
 
+            sections[0].IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
             // The password box masks and feeds the view model.
             var password = ByAutomationName<TextBox>(window, "密码");
             Assert.NotEqual(default, password.PasswordChar);
@@ -373,13 +375,14 @@ public sealed class DialogTests
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("secret", vm.Password);
 
-            sections[1].IsExpanded = true;
+            sections[0].IsExpanded = false;
+            sections[2].IsExpanded = true;
             Dispatcher.UIThread.RunJobs();
-            Assert.Same(vm.SelectedCalendar, ByAutomationName<ComboBox>(sections[1], "默认日历").SelectedItem);
-            Assert.Same(vm.DefaultTodoList, ByAutomationName<ComboBox>(sections[1], "默认待办清单").SelectedItem);
-            ByAutomationName<TextBox>(sections[1], "默认时长（分钟）").Text = "45";
-            sections[1].IsExpanded = false;
-            sections[0].IsExpanded = true;
+            Assert.Same(vm.SelectedCalendar, ByAutomationName<ComboBox>(sections[2], "默认日历").SelectedItem);
+            Assert.Same(vm.DefaultTodoList, ByAutomationName<ComboBox>(sections[2], "默认待办清单").SelectedItem);
+            ByAutomationName<TextBox>(sections[2], "默认时长（分钟）").Text = "45";
+            sections[2].IsExpanded = false;
+            sections[1].IsExpanded = true;
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("45", vm.DefaultDurationText);
             Assert.Equal("secret", vm.Password);

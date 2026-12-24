@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using CalDesk.App.Models;
 using CalDesk.App.Services;
 using CalDesk.App.Views;
 using CalDesk.Core.Models;
@@ -150,6 +151,7 @@ public sealed class WorkspaceNavigationTests
                 Assert.All(rows, b =>
                 {
                     Assert.Equal(20, b.Bounds.Height);
+                    Assert.Equal(b.FindResource("FontBase"), b.FontSize);
                     Assert.True(b.TranslatePoint(new Avalonia.Point(0, b.Bounds.Height), cell)!.Value.Y <= cell.Bounds.Height);
                 });
                 Assert.Contains(cell.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"+{8 - rows.Length}");
@@ -171,6 +173,57 @@ public sealed class WorkspaceNavigationTests
             Assert.Equal(shortCount, CheckRows());
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void WorkspaceFollowsFontChangesWithoutReopeningOrMovingControls()
+    {
+        var app = Assert.IsAssignableFrom<App>(Application.Current);
+        var date = DateOnly.FromDateTime(DateTime.Today);
+        var data = Sample(date);
+        var view = View((_, _, _) => Task.FromResult(data));
+        view.SetCompact(false);
+        var window = new Window { Content = view, Width = 760, Height = 660 };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var main = view.FindControl<Grid>("Main")!;
+            foreach (var mode in new[] { "Month", "Week", "Day", "List" })
+            {
+                Click(view, "Workspace" + mode);
+                foreach (var level in new[] { FontSizeLevel.Large, FontSizeLevel.Medium, FontSizeLevel.Small })
+                {
+                    app.ApplyFontSize(level);
+                    Dispatcher.UIThread.RunJobs();
+                    var body = Assert.IsType<double>(view.FindResource("FontBase"));
+                    var dateButton = view.FindControl<Button>("DateLabel")!;
+                    Assert.Equal(view.FindResource("FontHeader"), dateButton.FontSize);
+                    var modes = view.FindControl<StackPanel>("Modes")!;
+                    Assert.True(modes.TranslatePoint(new Point(modes.Bounds.Width, 0), view)!.Value.X <=
+                        view.FindControl<Button>("Prev")!.TranslatePoint(default, view)!.Value.X);
+                    var summary = main.GetVisualDescendants().OfType<TextBlock>().First(t =>
+                        t.IsEffectivelyVisible && t.Text?.Contains("产品设计讨论") == true);
+                    Assert.Equal(body, summary.FontSize);
+                    if (mode == "Month")
+                        Assert.True(summary.FindAncestorOfType<Button>()!.Bounds.Height >= body * 1.5);
+                    if (mode is "Week" or "Day")
+                        Assert.Equal(view.FindResource("FontBody"), main.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "09:00").FontSize);
+                    var task = view.FindControl<Border>("Right")!.GetVisualDescendants().OfType<TextBlock>()
+                        .Single(t => t.Text == "整理客户反馈");
+                    Assert.Equal(body, task.FontSize);
+                    var glyph = task.FindAncestorOfType<DockPanel>()!.Children.OfType<CheckBox>().Single()
+                        .GetVisualDescendants().OfType<Border>().Single(b => b.Bounds.Width == 20);
+                    double Center(Control c) => c.TranslatePoint(new Point(0, c.Bounds.Height / 2), view)!.Value.Y;
+                    Assert.InRange(Math.Abs(Center(glyph) - Center(task)), 0, 0.5);
+                }
+            }
+        }
+        finally
+        {
+            app.ApplyFontSize(FontSizeLevel.Small);
+            window.Close();
+        }
     }
 
     [AvaloniaFact]
@@ -277,6 +330,24 @@ public sealed class WorkspaceNavigationTests
             Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains(" · 工作任务") == true);
             var task = view.GetVisualDescendants().OfType<CheckBox>().First(c => c.IsEffectivelyVisible);
             Assert.InRange(task.FindAncestorOfType<StackPanel>()!.Bounds.Height, 20, 28);
+            var glyph = task.GetVisualDescendants().OfType<Border>().First(b => b.Bounds.Width == 20);
+            var title = task.FindAncestorOfType<DockPanel>()!.Children.OfType<Button>().Single(b => b.Content is string)
+                .GetVisualDescendants().OfType<TextBlock>().Single();
+            double Center(Control c) => c.TranslatePoint(new Point(0, c.Bounds.Height / 2), view)!.Value.Y;
+            Assert.InRange(Math.Abs(Center(glyph) - Center(title)), 0, 0.5);
+            var label = view.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "无日期 · 1");
+            var toggle = label.FindAncestorOfType<Button>()!;
+            var panel = (StackPanel)toggle.Parent!;
+            var body = panel.Children[panel.Children.IndexOf(toggle) + 1];
+            Assert.True(body.IsVisible);
+            var position = label.TranslatePoint(default, view);
+            foreach (var expanded in new[] { false, true })
+            {
+                toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Assert.Equal(expanded, body.IsVisible);
+                Assert.Equal(position, label.TranslatePoint(default, view));
+            }
         }
         finally { window.Close(); }
     }
@@ -330,6 +401,10 @@ public sealed class WorkspaceNavigationTests
             window.Width = 320;
             window.UpdateChrome(true);
             Save("desktop");
+            Assert.Equal(window.FindResource(window.ActualThemeVariant, "HeaderBrush"), window.Background);
+            var bars = window.GetVisualDescendants().OfType<Border>().Where(b => b.Background == window.Background && b.Child is Grid or DockPanel).ToArray();
+            Assert.Contains(bars, b => b.Bounds.Width == window.ClientSize.Width && b.TranslatePoint(default, window)!.Value.Y == 0);
+            Assert.Contains(bars, b => b.Bounds.Width == window.ClientSize.Width && b.TranslatePoint(new Point(0, b.Bounds.Height), window)!.Value.Y == window.ClientSize.Height);
             var quick = view.FindControl<Avalonia.Controls.Primitives.UniformGrid>("Quick")!;
             Assert.Equal(new[] { "当天", "近3天", "近7天" }, quick.Children.OfType<Button>().Select(b => b.Content));
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b =>

@@ -86,4 +86,4 @@ SettingsViewModel 仅在用户点击时调用 App 层 ReleaseClient，使用与 
 
 ### 2026-12-24 工作区入口
 
-收缩窗口的「＋」和展开窗口的新建按钮共用 QuickAddWindow。新建待办的清单选择、草稿与写入由 QuickAddViewModel 负责。AgendaPane 展示列表、处理编辑和批量操作。设置窗口只由托盘菜单打开，工作区底栏分别提供手动同步和同步状态。
+收缩窗口的「＋」和展开窗口的新建按钮共用 QuickAddWindow。新建待办的清单选择、草稿与写入由 QuickAddViewModel 负责。AgendaPane 展示列表，处理逐条勾选、编辑和改期。设置窗口只由托盘菜单打开，工作区底栏分别提供手动同步和同步状态。

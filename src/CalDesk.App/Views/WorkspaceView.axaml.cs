@@ -173,7 +173,7 @@ internal sealed partial class WorkspaceView : UserControl
         Grid.SetColumn(DateGroup, s.Compact ? 0 : 1);
         Grid.SetColumnSpan(DateGroup, s.Compact ? 2 : 1);
         DateGroup.HorizontalAlignment = s.Compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-        DateLabel.Width = s.Compact ? double.NaN : 102;
+        DateLabel.MinWidth = s.Compact ? 0 : 102;
         DateLabel.Content = s.Compact ? s.Selected.ToString("M月d日 ddd", System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))
             : s.Selected.ToString("yyyy年M月");
         _interval.Text = s.Start.Year == s.End.Year

@@ -4,6 +4,7 @@
              x:ClassModifier="internal"
              Background="{DynamicResource SurfaceBrush}"
              Foreground="{DynamicResource ForegroundBrush}"
+             FontFamily="{DynamicResource AppFont}"
              FontSize="{DynamicResource FontBase}">
     <UserControl.Styles>
         <Style Selector="Button.nav">
@@ -43,7 +44,7 @@
                    Padding="12,6"
                    Background="{DynamicResource HeaderBrush}"
                    Foreground="{DynamicResource WarningBrush}"
-                   FontSize="{DynamicResource FontSmall}"
+                   FontSize="{DynamicResource FontBody}"
                    TextWrapping="Wrap"
                    IsVisible="False"/>
 
@@ -75,11 +76,11 @@
                                     Classes="nav"
                                     Margin="0,0,2,0"
                                     ToolTip.Tip="上一期 (Ctrl+←)"/>
-                            <!-- Width is fixed by code only in full mode so compact dates stay natural -->
+                            <!-- Minimum width is reserved only in full mode so compact dates stay natural -->
                             <Button x:Name="DateLabel"
                                     AutomationProperties.AutomationId="WorkspaceDate"
                                     Classes="nav"
-                                    FontSize="15"
+                                    FontSize="{DynamicResource FontHeader}"
                                     FontWeight="SemiBold"
                                     Padding="6,4"
                                     HorizontalContentAlignment="Center"
@@ -138,7 +139,7 @@
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Grid.Column="0"
                                        Text="待办"
-                                       FontSize="15"
+                                       FontSize="{DynamicResource FontHeader}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource ForegroundBrush}"
                                        VerticalAlignment="Center"

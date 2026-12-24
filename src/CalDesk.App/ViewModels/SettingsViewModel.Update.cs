@@ -7,6 +7,7 @@ namespace CalDesk.App.ViewModels;
 public sealed partial class SettingsViewModel
 {
     public string VersionLabel => $"CalDesk {AppUpdate.DisplayVersion}";
+    public string ShortVersionLabel => $"CalDesk {AppUpdate.DisplayVersion.Split('+')[0]}";
     internal Func<HttpClient> CreateUpdateClient { get; init; } = () => new HttpClient();
     internal Action EnsureUpdateReady { get; set; } = () => throw new InvalidOperationException("当前环境无法安装更新。");
     internal Action? RestartAfterUpdate { get; set; }

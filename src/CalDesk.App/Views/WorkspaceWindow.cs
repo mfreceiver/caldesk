@@ -37,9 +37,10 @@ internal sealed class WorkspaceWindow : Window
         MinWidth = 320;
         MinHeight = 400;
         CalendarGadgetChrome.Configure(this);
-        this.Bind(BackgroundProperty, this.GetResourceObservable("SurfaceBrush"));
+        this.Bind(BackgroundProperty, this.GetResourceObservable("HeaderBrush"));
         this.Bind(ForegroundProperty, this.GetResourceObservable("ForegroundBrush"));
 
+        this.Bind(FontFamilyProperty, this.GetResourceObservable("AppFont"));
         CanMaximize = false;
         InstallChromeStyles();
 
@@ -55,15 +56,14 @@ internal sealed class WorkspaceWindow : Window
         _dragArea = new TextBlock
         {
             Text = "CalDesk",
-            FontSize = 12.5,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = 0.25,
-            LineHeight = 18,
             MinHeight = 36,
             Background = Brushes.Transparent,
             Padding = new Thickness(30, 9, 6, 9),
             VerticalAlignment = VerticalAlignment.Stretch
         };
+        _dragArea.Bind(FontSizeProperty, _dragArea.GetResourceObservable("FontBase"));
         AutomationProperties.SetAutomationId(_dragArea, "WorkspaceDragArea");
         AutomationProperties.SetName(_dragArea, "拖动窗口");
         _dragArea.PointerPressed += (_, e) => CalendarGadgetChrome.HandleHeaderPressed(_dragArea, e, IsPositionLocked, BeginMoveDrag);
@@ -103,12 +103,12 @@ internal sealed class WorkspaceWindow : Window
 
         _sync = new Button
         {
-            FontSize = 11.5,
             Padding = new Thickness(7, 2),
             MinHeight = 22,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         };
+        _sync.Bind(FontSizeProperty, _sync.GetResourceObservable("FontBody"));
         _sync.Bind(ThemeProperty, _sync.GetResourceObservable("GhostButton"));
         _sync.Classes.Add("chrome");
         AutomationProperties.SetAutomationId(_sync, "WorkspaceSyncStatus");
