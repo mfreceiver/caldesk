@@ -219,7 +219,7 @@ public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectio
     }
 
     public Task RemoveMissingCalendarAsync(Guid calendarId, bool allowDiscardPending = false, CancellationToken ct = default) =>
-        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending, expectedPendingUploadCount: null, expectedConflictCount: null, ct);
+        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending, expectedPendingUploadCount: null, expectedConflictCount: null, expectedPendingFingerprint: null, ct);
 
     /// <summary>
     /// Removes a missing calendar only when the pending-upload and conflict counts seen inside the
@@ -230,13 +230,89 @@ public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectio
         int expectedPendingUploadCount,
         int expectedConflictCount,
         CancellationToken ct = default) =>
-        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending: true, expectedPendingUploadCount, expectedConflictCount, ct);
+        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending: true, expectedPendingUploadCount, expectedConflictCount, expectedPendingFingerprint: null, ct);
+
+    /// <summary>
+    /// Removes a missing calendar only when the exact pending/conflict draft fingerprint (event IDs,
+    /// sync states, revisions, payloads and queued operations) seen inside the write transaction still
+    /// matches what the user confirmed.
+    /// </summary>
+    public Task RemoveMissingCalendarAsync(
+        Guid calendarId,
+        string expectedPendingFingerprint,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(expectedPendingFingerprint);
+        return RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending: true, expectedPendingUploadCount: null, expectedConflictCount: null, expectedPendingFingerprint, ct);
+    }
+
+    /// <summary>
+    /// Computes a deterministic SHA-256 fingerprint of all pending uploads, conflicts and queued
+    /// operations belonging to <paramref name="calendarId"/>.
+    /// </summary>
+    public async Task<string> GetPendingChangesFingerprintAsync(Guid calendarId, CancellationToken ct = default)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        await using var lease = await _db.LeaseCommandAsync();
+
+        await using (var cmd = lease.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT e.id, e.sync_status, e.updated_at, COALESCE(e.deleted_at, ''), e.summary,
+                       COALESCE(e.etag, ''), e.icalendar_data
+                FROM events e
+                WHERE e.calendar_id = @id
+                  AND (e.sync_status <> 'Clean'
+                       OR EXISTS (SELECT 1 FROM sync_operations o WHERE o.event_id = e.id))
+                ORDER BY e.id
+                """;
+            cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                AppendLine(hash, "E");
+                for (var i = 0; i < 7; i++)
+                    AppendLine(hash, reader.GetString(i));
+            }
+        }
+
+        await using (var cmd = lease.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT o.id, o.event_id, o.operation, CAST(o.attempt_count AS TEXT)
+                FROM sync_operations o
+                INNER JOIN events e ON e.id = o.event_id
+                WHERE e.calendar_id = @id
+                ORDER BY o.id
+                """;
+            cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                AppendLine(hash, "O");
+                AppendLine(hash, reader.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                AppendLine(hash, reader.GetString(1));
+                AppendLine(hash, reader.GetString(2));
+                AppendLine(hash, reader.GetString(3));
+            }
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
+
+        static void AppendLine(System.Security.Cryptography.IncrementalHash target, string value)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+            target.AppendData(BitConverter.GetBytes(bytes.Length));
+            target.AppendData(bytes);
+        }
+    }
 
     private Task RemoveMissingCalendarCoreAsync(
         Guid calendarId,
         bool allowDiscardPending,
         int? expectedPendingUploadCount,
         int? expectedConflictCount,
+        string? expectedPendingFingerprint,
         CancellationToken ct) =>
         _db.RunInTransactionAsync(async () =>
         {
@@ -245,7 +321,17 @@ public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectio
                 throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
             if (!summary.IsMissingOnServer)
                 throw new CollectionOperationException("Refusing to remove a calendar that is still present on the server.", CollectionOperationError.SafetyBlocked);
-            if (expectedPendingUploadCount is not null && expectedConflictCount is not null)
+            if (expectedPendingFingerprint is not null)
+            {
+                var actualFingerprint = await GetPendingChangesFingerprintAsync(calendarId, ct);
+                if (!string.Equals(actualFingerprint, expectedPendingFingerprint, StringComparison.Ordinal))
+                {
+                    throw new CollectionOperationException(
+                        "Calendar pending drafts changed after confirmation; re-confirm before removing it.",
+                        CollectionOperationError.SafetyBlocked);
+                }
+            }
+            else if (expectedPendingUploadCount is not null && expectedConflictCount is not null)
             {
                 if (summary.PendingUploadCount != expectedPendingUploadCount.Value
                     || summary.ConflictCount != expectedConflictCount.Value)

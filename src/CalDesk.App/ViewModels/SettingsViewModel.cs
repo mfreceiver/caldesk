@@ -840,6 +840,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             : discovered.Select(c => CalendarDiscovery.CalendarUrlKey(c.RemoteUrl))
                 .ToHashSet(StringComparer.Ordinal);
         var notices = await ProcessStagedCalendarRemovalsAsync(onlineUrlKeys);
+        IReadOnlyList<Guid> committedRevertedColors = [];
         await _store.RunInTransactionAsync(async () =>
         {
             if (replacedId is { } oldId)
@@ -862,10 +863,12 @@ public sealed partial class SettingsViewModel : ObservableObject
                     await _store.Calendars.UpsertAsync(item);
             }
 
-            await SaveCalendarRowsAsync();
+            committedRevertedColors = await SaveCalendarRowsAsync();
             if (account is not null && password.Length > 0)
                 await _credentials.SetPasswordAsync(account.CredentialTarget, password);
         });
+        foreach (var id in committedRevertedColors)
+            _revertedCalendarColorIds.Remove(id);
         _removedUrls.Clear();
         return notices;
     }
@@ -914,8 +917,11 @@ public sealed partial class SettingsViewModel : ObservableObject
                 continue;
             }
 
+            string? confirmedFingerprint = null;
             if (summary.HasPendingChanges)
             {
+                if (manager is CalendarRepository fpRepo)
+                    confirmedFingerprint = await fpRepo.GetPendingChangesFingerprintAsync(id);
                 var confirmed = _confirm(
                     $"日历『{name}』仍有 {summary.PendingUploadCount} 条未上传改动和 {summary.ConflictCount} 条冲突。继续移除会永久丢弃这些本地更改，是否继续？",
                     "确认移除日历");
@@ -952,9 +958,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             try
             {
-                if (summary.HasPendingChanges && manager is CalendarRepository repository)
+                if (summary.HasPendingChanges && manager is CalendarRepository repository && confirmedFingerprint is not null)
                 {
-                    await repository.RemoveMissingCalendarAsync(
+                    await repository.RemoveMissingCalendarAsync(id, confirmedFingerprint);
+                }
+                else if (summary.HasPendingChanges && manager is CalendarRepository countRepo)
+                {
+                    await countRepo.RemoveMissingCalendarAsync(
                         id,
                         expectedPendingUploadCount: summary.PendingUploadCount,
                         expectedConflictCount: summary.ConflictCount);
@@ -972,8 +982,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                     var latest = await manager.GetCalendarSafetySummaryAsync(id);
                     notices.Add(latest is null
                         ? $"日历『{name}』已不存在，未移除"
-                        : latest.IsMissingOnServer && (latest.PendingUploadCount != summary.PendingUploadCount
-                            || latest.ConflictCount != summary.ConflictCount)
+                        : latest.IsMissingOnServer
                             ? $"日历『{name}』待处理改动已变化，请重新保存并确认"
                             : $"日历『{name}』移除被安全护栏阻止，已保留该日历");
                     if (latest is not null && stored.TryGetValue(id, out var currentInfo))
@@ -1182,7 +1191,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _inlineEditExitNotice = null;
         var hasInlineEdit = CalendarRows.Any(r => r.IsEditing) || TodoListRows.Any(r => r.IsEditing);
-        var preserveDrafts = IsDirty || hasInlineEdit;
+        var hasPendingColorWork = _pendingCalendarColorSync.Count > 0 || _revertedCalendarColorIds.Count > 0;
+        var preserveDrafts = IsDirty || hasInlineEdit || hasPendingColorWork;
         var account = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
         _todoAccountId = account?.Id;
         var accountLabel = AccountLabel(account);
@@ -1322,8 +1332,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 || !string.Equals(row.DisplayName, row.Source.DisplayName, StringComparison.Ordinal);
             var preserveSelection = row.IsSelected != row.Source.IsSelected;
             var pendingColor = _pendingCalendarColorSync.TryGetValue(row.Id, out var pending);
-            var preserveColor = pendingColor || !StringEquals(row.Color, row.Source.Color);
-            row.MergeRemote(remote, preserveName, preserveSelection, preserveColor, preserveServerColor: pendingColor);
+            var revertedColor = _revertedCalendarColorIds.Contains(row.Id);
+            var preserveColor = pendingColor || revertedColor || !StringEquals(row.Color, row.Source.Color);
+            row.MergeRemote(remote, preserveName, preserveSelection, preserveColor, preserveServerColor: pendingColor || revertedColor);
             if (pendingColor && !StringEquals(row.Color, pending))
                 row.Color = pending;
             if (row.IsEditing && !row.CanEditRemote)
@@ -1772,8 +1783,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <summary>Diff CalendarRows against stored calendars and upsert changed IsSelected/Color.
     /// Local DB only — does not call <see cref="SyncRunner"/>.</summary>
-    private async Task SaveCalendarRowsAsync()
+    private async Task<IReadOnlyList<Guid>> SaveCalendarRowsAsync()
     {
+        var committedReverts = new List<Guid>();
         var stored = (await _store.Calendars.GetAllAsync()).ToDictionary(c => c.Id);
         foreach (var row in CalendarRows)
         {
@@ -1782,15 +1794,19 @@ public sealed partial class SettingsViewModel : ObservableObject
                 continue;
             }
 
-            var revertedColor = _revertedCalendarColorIds.Remove(row.Id);
+            var revertedColor = _revertedCalendarColorIds.Contains(row.Id);
             if (row.HasChanges || revertedColor)
             {
                 var updated = row.ToCalendarInfo(cur);
                 if (revertedColor)
+                {
                     updated.Color = row.Color;
+                    committedReverts.Add(row.Id);
+                }
                 await _store.Calendars.UpsertAsync(updated);
             }
         }
+        return committedReverts;
     }
 
     private static bool StringEquals(string? a, string? b)

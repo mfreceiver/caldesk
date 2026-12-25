@@ -97,6 +97,79 @@ public sealed class CollectionDeleteConcurrencyTests
     }
 
     [Fact]
+    public async Task RemoveMissingCalendar_RefusesWhenDraftIsReplacedWithSameCountBeforeTransaction()
+    {
+        var ct = CancellationToken.None;
+        var directory = Path.Combine(Environment.CurrentDirectory, ".build", "delete-fingerprint", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var dbPath = Path.Combine(directory, "cache.db");
+            var db1 = new CalDeskDatabase(dbPath);
+            await db1.InitializeAsync(ct);
+            var storage1 = new StorageServices(db1);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://example.test/", Username = "u", CredentialTarget = "t" };
+            await storage1.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://example.test/home/missing/",
+                DisplayName = "Missing",
+                IsMissingOnServer = true,
+            };
+            await storage1.Calendars.UpsertAsync(calendar, ct);
+            var originalEvent = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = calendar.Id,
+                Uid = "evt-old",
+                Summary = "Confirmed draft",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                ICalendarData = "OLD",
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await storage1.Events.UpsertAsync(originalEvent, ct);
+
+            var repository = new CalendarRepository(db1);
+            var confirmedFingerprint = await repository.GetPendingChangesFingerprintAsync(calendar.Id, ct);
+
+            // Second SQLite connection replaces the single draft with a brand-new draft so count stays 1/0.
+            var db2 = new CalDeskDatabase(dbPath);
+            await db2.InitializeAsync(ct);
+            var storage2 = new StorageServices(db2);
+            await storage2.Events.HardDeleteAsync(originalEvent.Id, ct);
+            var replacement = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = calendar.Id,
+                Uid = "evt-new",
+                Summary = "Unconfirmed replacement draft",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                ICalendarData = "NEW",
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await storage2.Events.UpsertAsync(replacement, ct);
+
+            var summary = await repository.GetCalendarSafetySummaryAsync(calendar.Id, ct);
+            Assert.NotNull(summary);
+            Assert.Equal(1, summary.PendingUploadCount);
+            Assert.Equal(0, summary.ConflictCount);
+
+            var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+                repository.RemoveMissingCalendarAsync(calendar.Id, confirmedFingerprint, ct));
+            Assert.Equal(CollectionOperationError.SafetyBlocked, ex.Error);
+            Assert.NotNull(await storage1.Calendars.GetAsync(calendar.Id, ct));
+            Assert.NotNull(await storage1.Events.GetAsync(replacement.Id, ct));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task CalendarTryFinalize_KeepsDraftAndMarksMissingWhenPendingAppeared()
     {
         var ct = CancellationToken.None;
