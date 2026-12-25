@@ -118,8 +118,20 @@
                 <!-- List mode range pills stay strictly in the left column so the right todo pane never shifts -->
                 <WrapPanel x:Name="Ranges" Grid.Row="2" Margin="10,6,10,2" Orientation="Horizontal"/>
 
-                <!-- Schedule view host (CalendarPane / AgendaPane) -->
-                <Grid x:Name="Main" Grid.Row="3"/>
+                <!-- Schedule view host (CalendarPane / AgendaPane); the 2px load bar
+                     only appears after the delayed hint so fast local switches stay flicker-free -->
+                <Grid Grid.Row="3">
+                    <Grid x:Name="Main" ClipToBounds="True"/>
+                    <Border x:Name="LoadIndicator"
+                            Height="2"
+                            VerticalAlignment="Top"
+                            HorizontalAlignment="Stretch"
+                            Background="{DynamicResource AccentBrush}"
+                            Opacity="0.85"
+                            IsHitTestVisible="False"
+                            IsVisible="False"
+                            Tag="loading-indicator"/>
+                </Grid>
             </Grid>
 
             <!-- Fixed right todo column with header aligned to the left navigation bar -->

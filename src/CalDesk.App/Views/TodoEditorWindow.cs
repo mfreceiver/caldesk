@@ -1,13 +1,20 @@
 using Avalonia;
-using Avalonia.Media;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Animation;
+using Avalonia.Automation;
+using CalDesk.App.ViewModels;
 using CalDesk.App.Services;
+using CalDesk.App.Windowing;
 
 namespace CalDesk.App.Views;
 
-/// <summary>Edits a draft. The caller writes it after a successful dialog result.</summary>
+/// <summary>Edits a draft. The caller writes it after a successful dialog result. The window is a
+/// draft-only surface: it commits controls into <see cref="TodoEditor"/>, closes with true and lets
+/// the caller save, so a failed save can be retried without reopening.</summary>
 public sealed class TodoEditorWindow : Window
 {
     private readonly TodoEditor _draft;
@@ -15,23 +22,51 @@ public sealed class TodoEditorWindow : Window
     private readonly TextBlock _progress = new();
     private readonly TextBox _title = new();
     private readonly TextBox _notes = new() { AcceptsReturn = true, MinHeight = 100 };
-    private readonly TextBox _newSteps = new() { AcceptsReturn = true, PlaceholderText = "添加步骤，每行一项" };
+    private readonly TextBox _newSteps = new() { AcceptsReturn = false, PlaceholderText = "添加步骤，按 Enter 连续添加，每行一项" };
     private readonly TextBlock _message = new();
     private readonly CalendarDatePicker _due = new() { PlaceholderText = "无日期" };
     private readonly CheckBox _changeDue = new() { Content = "修改截止日期" };
+    private readonly Border _messageBanner = new() { IsVisible = false, Padding = new Thickness(10, 8), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0) };
+    private readonly Border _readOnlyBanner = new() { IsVisible = false, Padding = new Thickness(10, 8), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 8, 0, 0) };
+    private readonly Border _discardBar = new() { IsVisible = false, Padding = new Thickness(10, 8), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock _emptySteps = new() { Text = "暂无步骤，在下方输入后按 Enter 添加。", TextWrapping = TextWrapping.Wrap };
+    private readonly Button _confirm = new() { Content = "确认转换", IsVisible = false };
+    private readonly Button _convert;
+    private Button _add = null!;
+    private Button _undo = null!;
+    private readonly Button _save;
+    private readonly Button _cancel;
+    private readonly Button _closeX;
     private string? _previewNotes;
+    private string? _originalDueText;
+    private bool _dirty;
 
-    public TodoEditorWindow(TodoEditor draft)
+    /// <summary>Set when the user chooses "转为日程". The task is not modified; the caller opens a
+    /// fresh event form prefilled from this snapshot, leaving the original task for the user to keep
+    /// or delete explicitly.</summary>
+    public TodoEventDraft? EventDraft { get; private set; }
+
+    internal Action<PointerPressedEventArgs> MoveDragRequested { get; set; }
+
+    public TodoEditorWindow(TodoEditor draft) : this(draft, null, false) { }
+    public TodoEditorWindow(TodoEditor draft, string? initialError) : this(draft, initialError, false) { }
+    public TodoEditorWindow(TodoEditor draft, string? initialError, bool allowConvertToEvent)
     {
         _draft = draft;
         Title = draft.CanEdit ? "编辑待办" : "待办详情";
-        Width = 500;
-        Height = 480;
+        Width = 560; Height = 640; MinHeight = 420; MinWidth = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         this.Bind(BackgroundProperty, this.GetResourceObservable("SurfaceBrush"));
         this.Bind(ForegroundProperty, this.GetResourceObservable("ForegroundBrush"));
         this.Bind(FontFamilyProperty, this.GetResourceObservable("AppFont"));
         this.Bind(FontSizeProperty, this.GetResourceObservable("FontBase"));
+        WindowDecorations = WindowDecorations.BorderOnly;
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = 0;
+        Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
+        MoveDragRequested = BeginMoveDrag;
+
         StyleControl(_title, "CardTextBox");
         StyleControl(_notes, "CardTextBox");
         StyleControl(_newSteps, "CardTextBox");
@@ -39,97 +74,325 @@ public sealed class TodoEditorWindow : Window
         StyleControl(_changeDue, "CardCheckBox");
         _notes.TextWrapping = _newSteps.TextWrapping = TextWrapping.Wrap;
         _message.TextWrapping = TextWrapping.Wrap;
+        _message.FontSize = 12;
         _progress.FontWeight = FontWeight.SemiBold;
+        _progress.Bind(TextBlock.ForegroundProperty, _progress.GetResourceObservable("MutedForegroundBrush"));
+        _emptySteps.Bind(TextBlock.ForegroundProperty, _emptySteps.GetResourceObservable("MutedForegroundBrush"));
+        _emptySteps.Margin = new Thickness(0, 2, 0, 4);
+
         _changeDue.IsChecked = draft.ChangeDue;
         _due.SelectedDate = (draft.ChangeDue ? draft.Due : TodoDueDate.Day(draft.DueValue, TimeZoneInfo.Local))?.ToDateTime(TimeOnly.MinValue);
+        _originalDueText = draft.OriginalDue ?? "无日期";
         _due.IsVisible = draft.ChangeDue;
-        _changeDue.IsCheckedChanged += (_, _) => _due.IsVisible = _changeDue.IsChecked == true;
+        _changeDue.IsCheckedChanged += (_, _) =>
+        {
+            _due.IsVisible = _changeDue.IsChecked == true;
+            MarkDirty();
+        };
         _title.Text = draft.Title;
         _title.IsReadOnly = !draft.CanEdit;
+        AutomationProperties.SetName(_title, "标题");
         _notes.IsReadOnly = !draft.CanEdit;
+        AutomationProperties.SetName(_notes, "备注");
+        _newSteps.IsReadOnly = !draft.CanEdit;
+        AutomationProperties.SetName(_newSteps, "添加步骤");
         _changeDue.IsEnabled = draft.CanEdit;
         _due.IsEnabled = draft.CanEdit;
         _notes.Text = draft.Description;
-        _notes.TextChanged += (_, _) => UpdateNewStepsEnabled();
-        var content = new StackPanel { Spacing = 10 };
-        var name = new TextBlock { Text = draft.ListName, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold };
-        name.Bind(FontSizeProperty, name.GetResourceObservable("FontHeader"));
-        content.Children.Add(name);
-        if (!draft.CanEdit) content.Children.Add(new TextBlock { Text = draft.ReadOnlyReason, TextWrapping = TextWrapping.Wrap });
-        content.Children.Add(Field("标题", _title));
-        var currentDue = new TextBlock { Text = draft.OriginalDue ?? "无日期", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        _notes.TextChanged += (_, _) => { UpdateNewStepsEnabled(); MarkDirty(); ClearMessageForEdit(); };
+        _title.TextChanged += (_, _) => { MarkDirty(); ClearMessageForEdit(); };
+        _newSteps.TextChanged += (_, _) => MarkDirty();
+        _due.SelectedDateChanged += (_, _) => MarkDirty();
+
+        _messageBanner.Child = _message;
+        _messageBanner.Bind(Border.BackgroundProperty, _messageBanner.GetResourceObservable("HeaderBrush"));
+        _messageBanner.Bind(Border.BorderBrushProperty, _messageBanner.GetResourceObservable("DangerBrush"));
+        _message.Bind(TextBlock.ForegroundProperty, _message.GetResourceObservable("DangerBrush"));
+        _messageBanner.Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(140) } };
+        Grid.SetRow(_messageBanner, 4);
+
+        _readOnlyBanner.Bind(Border.BackgroundProperty, _readOnlyBanner.GetResourceObservable("HeaderBrush"));
+        _readOnlyBanner.Bind(Border.BorderBrushProperty, _readOnlyBanner.GetResourceObservable("BorderBrush"));
+        _readOnlyBanner.BorderThickness = new Thickness(1);
+        var readOnlyText = new TextBlock { Text = "只读：" + (draft.ReadOnlyReason ?? "当前待办不可编辑"), TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        readOnlyText.Bind(TextBlock.ForegroundProperty, readOnlyText.GetResourceObservable("MutedForegroundBrush"));
+        _readOnlyBanner.Child = readOnlyText;
+        _readOnlyBanner.IsVisible = !draft.CanEdit;
+        Grid.SetRow(_readOnlyBanner, 2);
+
+        // ---- Title / drag row ----
+        var titleText = new TextBlock { Text = Title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        titleText.Bind(TextBlock.FontSizeProperty, titleText.GetResourceObservable("FontHeader"));
+        _closeX = new Button { Content = "×", FontSize = 18, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, IsTabStop = false };
+        StyleControl(_closeX, "CardGhostButton");
+        _closeX.Bind(Button.ForegroundProperty, _closeX.GetResourceObservable("MutedForegroundBrush"));
+        _closeX.Click += async (_, _) => await RequestCancelAsync();
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Background = Brushes.Transparent };
+        titleRow.Children.Add(titleText);
+        Grid.SetColumn(_closeX, 1);
+        titleRow.Children.Add(_closeX);
+        titleRow.PointerPressed += OnDrag;
+        Grid.SetRow(titleRow, 0);
+
+        // ---- List identity row: same colour-dot language as QuickAdd and the task list ----
+        var listRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        listRow.Children.Add(new Border
+        {
+            Width = 10,
+            Height = 10,
+            CornerRadius = new CornerRadius(5),
+            Background = WorkspaceColor.ListMarker(draft.List),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var listName = new TextBlock { Text = draft.ListName, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        listName.Bind(TextBlock.FontSizeProperty, listName.GetResourceObservable("FontSmall"));
+        listRow.Children.Add(listName);
+        var status = new TextBlock
+        {
+            Text = (draft.Completed ? "已完成" : "未完成") + (draft.CanEdit ? "" : " · 只读"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        status.Bind(TextBlock.FontSizeProperty, status.GetResourceObservable("FontSmall"));
+        status.Bind(TextBlock.ForegroundProperty, status.GetResourceObservable("MutedForegroundBrush"));
+        listRow.Children.Add(status);
+        Grid.SetRow(listRow, 1);
+
+        // ---- Body ----
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(Field("标题", _title));
+        body.Children.Add(BuildDueSection());
+        body.Children.Add(BuildChecklistSection());
+        body.Children.Add(BuildNotesSection());
+
+        // ---- Footer: convert bridge left, cancel/save right ----
+        _save = new Button { Content = "保存", IsEnabled = draft.CanEdit };
+        StyleControl(_save, "CardPrimaryButton");
+        _save.Click += async (_, _) => await TrySaveAsync();
+        ToolTip.SetTip(_save, "Ctrl+Enter 保存");
+        _cancel = new Button { Content = "取消" };
+        StyleControl(_cancel, "CardButton");
+        _cancel.Click += async (_, _) => await RequestCancelAsync();
+        var footerRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _cancel, _save } };
+        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 14, 0, 0) };
+        Grid.SetColumn(footerRight, 1);
+        footer.Children.Add(footerRight);
+
+        _convert = new Button { Content = "转为日程", IsVisible = allowConvertToEvent };
+        StyleControl(_convert, "CardGhostButton");
+        _convert.Bind(Button.ForegroundProperty, _convert.GetResourceObservable("AccentTextBrush"));
+        ToolTip.SetTip(_convert, "复制标题、备注与截止日期到新建日程（原待办保留，不会删除）");
+        _convert.Click += (_, _) => ConvertToEvent();
+        footer.Children.Add(_convert);
+        Grid.SetRow(footer, 6);
+
+        // ---- Discard confirmation bar (inline, so the deal is never a surprise modal) ----
+        _discardBar.Bind(Border.BackgroundProperty, _discardBar.GetResourceObservable("HeaderBrush"));
+        _discardBar.Bind(Border.BorderBrushProperty, _discardBar.GetResourceObservable("WarningBrush"));
+        _discardBar.BorderThickness = new Thickness(1);
+        var discardGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var discardText = new TextBlock { Text = "有未保存的更改，确定放弃吗？", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        discardGrid.Children.Add(discardText);
+        var keepEditing = new Button { Content = "继续编辑", Padding = new Thickness(10, 4) };
+        StyleControl(keepEditing, "CardButton");
+        keepEditing.Click += (_, _) => _discardBar.IsVisible = false;
+        Grid.SetColumn(keepEditing, 1);
+        discardGrid.Children.Add(keepEditing);
+        var discard = new Button { Content = "放弃更改", Padding = new Thickness(10, 4) };
+        StyleControl(discard, "CardPrimaryButton");
+        discard.Click += (_, _) => { _dirty = false; Close(false); };
+        Grid.SetColumn(discard, 2);
+        discardGrid.Children.Add(discard);
+        _discardBar.Child = discardGrid;
+        Grid.SetRow(_discardBar, 5);
+
+        var scroll = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        };
+        StyleControl(scroll, "SlimScrollViewer");
+        Grid.SetRow(scroll, 3);
+
+        var root = new Grid
+        {
+            Margin = new Thickness(16),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto"),
+            Children = { titleRow, listRow, _readOnlyBanner, scroll, _messageBanner, _discardBar, footer },
+        };
+        var surface = new Border { Padding = new Thickness(16), Child = root };
+        surface.Bind(Border.BackgroundProperty, surface.GetResourceObservable("SurfaceBrush"));
+        Content = surface;
+
+        Refresh();
+        if (!string.IsNullOrWhiteSpace(initialError)) ShowMessage(initialError, true);
+        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        Opened += (_, _) =>
+        {
+            if (draft.CanEdit && string.IsNullOrWhiteSpace(initialError))
+            {
+                _title.Focus();
+                _title.SelectAll();
+            }
+            else if (!string.IsNullOrWhiteSpace(initialError))
+            {
+                _title.Focus();
+            }
+            DwmAppearance.ApplySystemChrome(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
+        };
+    }
+
+    private Control BuildDueSection()
+    {
+        var currentDue = new TextBlock { Text = _originalDueText ?? "无日期", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        currentDue.Bind(TextBlock.ForegroundProperty, currentDue.GetResourceObservable("MutedForegroundBrush"));
+        var dueHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        dueHead.Children.Add(currentDue);
         Grid.SetColumn(_changeDue, 1);
-        content.Children.Add(Field("截止", new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { currentDue, _changeDue } }));
+        dueHead.Children.Add(_changeDue);
         _due.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _due.Margin = new Thickness(64, 0, 0, 0);
-        content.Children.Add(_due);
-        content.Children.Add(_progress); content.Children.Add(_rows);
-        content.Children.Add(_notes);
-        var convert = new Button { Content = "逐行转为步骤（预览）", IsEnabled = draft.CanEdit };
-        convert.Click += (_, _) => { if (_draft.Steps != null) return; _previewNotes = _notes.Text ?? ""; _message.Text = "将忽略空行：\n" + string.Join("\n", TodoEditor.ConversionPreview(_previewNotes)); _confirm.IsVisible = true; };
-        StyleControl(convert, "CardGhostButton");
+        _due.Margin = new Thickness(0, 6, 0, 0);
+        var chips = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var (label, date) in new (string, DateTime?)[]
+        {
+            ("今天", DateTime.Today),
+            ("明天", DateTime.Today.AddDays(1)),
+            ("下周一", QuickAddViewModel.NextMonday(DateTime.Today)),
+            ("无日期", null),
+        })
+        {
+            var value = date;
+            var chip = new Button { Content = label, Padding = new Thickness(8, 3), MinHeight = 0, FontSize = 12, Margin = new Thickness(0, 0, 4, 4), IsEnabled = _draft.CanEdit };
+            StyleControl(chip, "CardGhostButton");
+            chip.Click += (_, _) =>
+            {
+                _changeDue.IsChecked = true;
+                _due.IsVisible = true;
+                _due.SelectedDate = value;
+                MarkDirty();
+            };
+            chips.Children.Add(chip);
+        }
+        var stack = new StackPanel { Children = { dueHead, _due, chips } };
+        return Field("截止", stack);
+    }
+
+    private Control BuildChecklistSection()
+    {
+        var section = new StackPanel { Spacing = 6 };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        header.Children.Add(_progress);
+        section.Children.Add(header);
+        section.Children.Add(_emptySteps);
+        section.Children.Add(_rows);
+
+        var addRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 4, 0, 0) };
+        addRow.Children.Add(_newSteps);
+        _add = new Button { Content = "添加步骤", IsEnabled = _draft.CanEdit, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        StyleControl(_add, "CardButton");
+        _add.Click += (_, _) => { if (!CommitNewSteps()) return; MarkDirty(); Refresh(); _newSteps.Focus(); };
+        Grid.SetColumn(_add, 1);
+        addRow.Children.Add(_add);
+        _newSteps.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+            {
+                if (!_add.IsEnabled) return;
+                _add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                e.Handled = true;
+            }
+        };
+        section.Children.Add(addRow);
+
+        _undo = new Button { Content = "撤销删除", IsEnabled = _draft.CanEdit, HorizontalAlignment = HorizontalAlignment.Left };
+        StyleControl(_undo, "CardGhostButton");
+        _undo.Click += (_, _) => { CommitRows(); _draft.UndoDelete(); MarkDirty(); Refresh(); };
+        section.Children.Add(_undo);
+        return section;
+    }
+
+    private Control BuildNotesSection()
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var label = new TextBlock { Text = "备注" };
+        label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("MutedForegroundBrush"));
+        panel.Children.Add(label);
+        panel.Children.Add(_notes);
+        _convertPreview = new Button { Content = "逐行转为步骤（预览）" };
+        StyleControl(_convertPreview, "CardGhostButton");
+        _convertPreview.IsEnabled = _draft.CanEdit;
+        _convertPreview.Click += (_, _) =>
+        {
+            if (_draft.Steps != null) return;
+            _previewNotes = _notes.Text ?? "";
+            ShowMessage("将忽略空行：\n" + string.Join("\n", TodoEditor.ConversionPreview(_previewNotes)), false);
+            _confirm.IsVisible = true;
+        };
         StyleControl(_confirm, "CardButton");
-        content.Children.Add(new WrapPanel { Children = { convert, _confirm } });
-        convert.Bind(IsVisibleProperty, _notes.GetObservable(IsVisibleProperty));
+        _confirm.IsEnabled = _draft.CanEdit;
         _confirm.Click += (_, _) =>
         {
             if (!_confirm.IsVisible) return;
             if ((_notes.Text ?? "") != _previewNotes)
             {
                 _confirm.IsVisible = false;
-                _message.Text = "备注已修改，请重新预览";
+                ShowMessage("备注已修改，请重新预览", true);
                 return;
             }
-            _draft.Description = _previewNotes!; _draft.ConvertToSteps(); _confirm.IsVisible = false; Refresh();
+            _draft.Description = _previewNotes!;
+            _draft.ConvertToSteps();
+            _confirm.IsVisible = false;
+            MarkDirty();
+            ClearMessage();
+            Refresh();
         };
-        content.Children.Add(_newSteps);
-        var add = new Button { Content = "添加步骤", IsEnabled = draft.CanEdit };
-        add.Click += (_, _) => { if (!CommitNewSteps()) return; Refresh(); };
-        _newSteps.KeyDown += (_, e) => { if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { add.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); e.Handled = true; } };
-        StyleControl(add, "CardButton");
-        var undo = new Button { Content = "撤销删除", IsEnabled = draft.CanEdit };
-        undo.Click += (_, _) => { CommitRows(); _draft.UndoDelete(); Refresh(); };
-        StyleControl(undo, "CardGhostButton");
-        content.Children.Add(new WrapPanel { Children = { add, undo } });
-        content.Children.Add(_message);
-        var save = new Button { Content = "保存", IsEnabled = draft.CanEdit };
-        save.Click += (_, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(_title.Text)) { _message.Text = "请输入标题"; return; }
-            if (!CommitNewSteps()) return;
-            _draft.Title = _title.Text;
-            if (_draft.Steps == null) _draft.Description = _notes.Text ?? "";
-            _draft.ChangeDue = _changeDue.IsChecked == true;
-            _draft.Due = _due.SelectedDate is { } d ? DateOnly.FromDateTime(d) : null;
-            Close(true);
-        };
-        var cancel = new Button { Content = "取消", IsCancel = true };
-        cancel.Click += (_, _) => Close(false);
-        StyleControl(cancel, "CardButton");
-        StyleControl(save, "CardPrimaryButton");
-        var scroll = new ScrollViewer { Content = content };
-        StyleControl(scroll, "SlimScrollViewer");
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-            Margin = new Thickness(0, 16, 0, 0),
-            Children = { cancel, save }
-        };
-        Grid.SetRow(footer, 1);
-        Content = new Grid { Margin = new Thickness(16), RowDefinitions = new RowDefinitions("*,Auto"), Children = { scroll, footer } };
-        Refresh();
+        panel.Children.Add(new WrapPanel { Margin = new Thickness(0, 2, 0, 0), Children = { _convertPreview, _confirm } });
+        return panel;
     }
+
+    private Button _convertPreview = null!;
+
+    private static Control Field(string label, Control input)
+    {
+        var caption = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0) };
+        caption.Bind(TextBlock.ForegroundProperty, caption.GetResourceObservable("MutedForegroundBrush"));
+        Grid.SetColumn(input, 1);
+        return new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("64,*"),
+            Margin = new Thickness(0, 0, 0, 2),
+            Children = { caption, input },
+        };
+    }
+
     private static void StyleControl(Control control, string theme) =>
         control.Bind(ThemeProperty, control.GetResourceObservable(theme));
 
-    private static Grid Field(string label, Control input)
+    private void MarkDirty()
     {
-        var caption = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
-        caption.Bind(ForegroundProperty, caption.GetResourceObservable("MutedForegroundBrush"));
-        Grid.SetColumn(input, 1);
-        return new Grid { ColumnDefinitions = new ColumnDefinitions("64,*"), Children = { caption, input } };
+        if (_draft.CanEdit) _dirty = true;
+    }
+
+    private void ClearMessageForEdit()
+    {
+        if (_messageBanner.IsVisible && _message.Text != "备注已修改，请重新预览")
+            ClearMessage();
+    }
+
+    private void ClearMessage()
+    {
+        _message.Text = "";
+        _messageBanner.IsVisible = false;
+    }
+
+    private void ShowMessage(string text, bool error)
+    {
+        _message.Text = text;
+        _messageBanner.IsVisible = true;
+        _messageBanner.Bind(Border.BorderBrushProperty, _messageBanner.GetResourceObservable(error ? "DangerBrush" : "AccentTextBrush"));
+        _message.Bind(TextBlock.ForegroundProperty, _message.GetResourceObservable(error ? "DangerBrush" : "AccentTextBrush"));
+        _messageBanner.Opacity = 0.3;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => _messageBanner.Opacity = 1, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private bool CommitNewSteps()
@@ -139,13 +402,18 @@ public sealed class TodoEditorWindow : Window
         if (string.IsNullOrWhiteSpace(pending)) return true;
         if (_draft.Steps == null)
         {
-            if (!string.IsNullOrWhiteSpace(_notes.Text)) { _message.Text = "请先明确转换备注"; return false; }
+            if (!string.IsNullOrWhiteSpace(_notes.Text))
+            {
+                ShowMessage("请先明确转换备注", true);
+                return false;
+            }
             _draft.Description = _notes.Text ?? "";
         }
         _draft.AddSteps(pending);
         _newSteps.Clear();
         return true;
     }
+
     private void CommitRows()
     {
         for (var i = _rows.Children.Count - 1; i >= 0; i--)
@@ -156,37 +424,150 @@ public sealed class TodoEditorWindow : Window
             _draft.SetStep(i, text.Text ?? "", check.IsChecked == true);
         }
     }
-    private readonly Button _confirm = new() { Content = "确认转换", IsVisible = false };
+
     private void Refresh()
     {
         _rows.Children.Clear();
         if (!_notes.IsVisible && _draft.Steps == null) _notes.Text = _draft.Description;
         _notes.IsVisible = _draft.Steps == null;
-        _confirm.IsVisible = false;
+        _convertPreview.IsVisible = _notes.IsVisible;
+        if (!_notes.IsVisible) _confirm.IsVisible = false;
         UpdateNewStepsEnabled();
         var steps = _draft.Steps;
         _progress.Text = steps == null ? "备注" : $"步骤 {steps.Count - _draft.Remaining}/{steps.Count}" + (steps.Count > 0 && _draft.Remaining == 0 && !_draft.Completed ? " · 可完成待办" : "");
+        _emptySteps.IsVisible = steps == null || steps.Count == 0;
         if (steps == null) return;
         for (var i = 0; i < steps.Count; i++)
         {
             var index = i;
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             var check = new CheckBox { IsChecked = steps[i].Completed, IsEnabled = _draft.CanEdit };
-            var text = new TextBox { Text = steps[i].Text, Width = 220, IsReadOnly = !_draft.CanEdit };
-            check.IsCheckedChanged += (_, _) => { _draft.SetStep(index, text.Text ?? "", check.IsChecked == true); _progress.Text = $"步骤 {_draft.Steps!.Count - _draft.Remaining}/{_draft.Steps.Count}"; };
-            text.LostFocus += (_, _) => _draft.SetStep(index, text.Text ?? "", check.IsChecked == true);
+            var text = new TextBox { Text = steps[i].Text, Width = 300, IsReadOnly = !_draft.CanEdit };
+            ApplyStepVisual(text, check.IsChecked == true);
+            check.IsCheckedChanged += (_, _) =>
+            {
+                var done = check.IsChecked == true;
+                _draft.SetStep(index, text.Text ?? "", done);
+                ApplyStepVisual(text, done);
+                UpdateProgress();
+                MarkDirty();
+            };
+            text.LostFocus += (_, _) => { _draft.SetStep(index, text.Text ?? "", check.IsChecked == true); MarkDirty(); };
+            text.TextChanged += (_, _) => MarkDirty();
             StyleControl(check, "CardCheckBox");
             StyleControl(text, "CardTextBox");
             row.Children.Add(check); row.Children.Add(text);
             foreach (var (label, delta) in new[] { ("↑", -1), ("↓", 1), ("删除", 0) })
             {
-                var button = new Button { Content = label, IsEnabled = _draft.CanEdit };
-                button.Click += (_, _) => { CommitRows(); if (delta == 0) _draft.DeleteStep(index); else _draft.MoveStep(index, delta); Refresh(); };
+                var button = new Button { Content = label, IsEnabled = _draft.CanEdit, Padding = new Thickness(7, 3), MinHeight = 0 };
                 StyleControl(button, "CardGhostButton");
+                button.Click += (_, _) =>
+                {
+                    CommitRows();
+                    if (delta == 0) _draft.DeleteStep(index); else _draft.MoveStep(index, delta);
+                    MarkDirty();
+                    Refresh();
+                };
                 row.Children.Add(button);
             }
             _rows.Children.Add(row);
         }
     }
-    private void UpdateNewStepsEnabled() => _newSteps.IsEnabled = _draft.CanEdit && (_draft.Steps != null || string.IsNullOrWhiteSpace(_notes.Text));
+
+    private void ApplyStepVisual(TextBox text, bool done)
+    {
+        text.FontStyle = done ? FontStyle.Italic : FontStyle.Normal;
+        text.Opacity = done ? 0.65 : 1.0;
+        text.Bind(TextBox.ForegroundProperty, text.GetResourceObservable(done ? "MutedForegroundBrush" : "ForegroundBrush"));
+    }
+
+    private void UpdateProgress()
+    {
+        var steps = _draft.Steps;
+        if (steps == null) return;
+        _progress.Text = $"步骤 {steps.Count - _draft.Remaining}/{steps.Count}" + (steps.Count > 0 && _draft.Remaining == 0 && !_draft.Completed ? " · 可完成待办" : "");
+    }
+
+    private void UpdateNewStepsEnabled()
+    {
+        var enabled = _draft.CanEdit && (_draft.Steps != null || string.IsNullOrWhiteSpace(_notes.Text));
+        _newSteps.IsEnabled = enabled;
+        if (_add != null) _add.IsEnabled = enabled;
+    }
+
+    private async Task TrySaveAsync()
+    {
+        if (!_draft.CanEdit) return;
+        if (string.IsNullOrWhiteSpace(_title.Text))
+        {
+            ShowMessage("请输入标题", true);
+            _title.Focus();
+            return;
+        }
+        if (!CommitNewSteps()) return;
+        _draft.Title = _title.Text;
+        if (_draft.Steps == null) _draft.Description = _notes.Text ?? "";
+        _draft.ChangeDue = _changeDue.IsChecked == true;
+        _draft.Due = _due.SelectedDate is { } d ? DateOnly.FromDateTime(d) : null;
+        _dirty = false;
+        Close(true);
+        await Task.CompletedTask;
+    }
+
+    private async Task RequestCancelAsync()
+    {
+        if (_dirty && _draft.CanEdit)
+        {
+            _discardBar.IsVisible = true;
+            return;
+        }
+        Close(false);
+        await Task.CompletedTask;
+    }
+
+    private void ConvertToEvent()
+    {
+        if (_convert.IsVisible == false) return;
+        // Snapshot the current UI state without writing to the original task.
+        var due = _changeDue.IsChecked == true
+            ? (_due.SelectedDate is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null)
+            : ParseOriginalDue();
+        var notes = _draft.Steps == null
+            ? (_notes.Text ?? "")
+            : string.Join("\n", (_draft.Steps ?? []).Select(s => (s.Completed ? "[x] " : "[ ] ") + s.Text));
+        EventDraft = new TodoEventDraft(_title.Text ?? "", notes, due);
+        Close(false);
+    }
+
+    private DateOnly? ParseOriginalDue()
+    {
+        if (_draft.DueValue is { } dv) return TodoDueDate.Day(dv, TimeZoneInfo.Local);
+        return DateOnly.TryParse(_draft.OriginalDue, out var parsed) ? parsed : null;
+    }
+
+    private void OnDrag(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Handled) return;
+        if (e.GetCurrentPoint(sender as Visual).Properties.IsLeftButtonPressed)
+        {
+            MoveDragRequested(e);
+            e.Handled = true;
+        }
+    }
+
+    private async void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            e.Handled = true;
+            await TrySaveAsync();
+            return;
+        }
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            if (_discardBar.IsVisible) { _discardBar.IsVisible = false; return; }
+            await RequestCancelAsync();
+        }
+    }
 }

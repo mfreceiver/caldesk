@@ -25,11 +25,11 @@ public sealed partial class SettingsViewModel
         if (progress.Length is > 0 and long length)
         {
             UpdatePercent = Math.Min(100, 100d * progress.Received / length);
-            StatusText = $"正在下载更新　{Math.Floor(UpdatePercent)}%　{received:F1} / {length / mib:F1} MiB";
+            SetStatus($"正在下载更新　{Math.Floor(UpdatePercent)}%　{received:F1} / {length / mib:F1} MiB", SettingsStatusKind.Progress);
         }
         else
         {
-            StatusText = $"正在下载更新　已下载 {received:F1} MiB";
+            SetStatus($"正在下载更新　已下载 {received:F1} MiB", SettingsStatusKind.Progress);
         }
     }
 
@@ -46,22 +46,22 @@ public sealed partial class SettingsViewModel
         try
         {
             using var http = CreateUpdateClient();
-            StatusText = "正在检查 GitHub 正式版…";
+            SetStatus("正在检查 GitHub 正式版…", SettingsStatusKind.Progress);
             var client = new ReleaseClient(http);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             var release = await client.CheckAsync(AppUpdate.CurrentVersion, timeout.Token);
             timeout.CancelAfter(Timeout.InfiniteTimeSpan);
             if (release == null)
             {
-                StatusText = "没有更新的正式版。";
+                SetStatus("没有更新的正式版。", SettingsStatusKind.Success);
                 return;
             }
             ct.ThrowIfCancellationRequested();
             var notes = release.Notes.Length > 500 ? release.Notes[..500] + "…" : release.Notes;
-            StatusText = $"发现新版本 {release.Version}。";
+            SetStatus($"发现新版本 {release.Version}。", SettingsStatusKind.Info);
             if (!_confirm($"{VersionLabel} → {release.Version}\n\n{notes}\n\n下载并重启？未保存的设置将丢失。", "更新 CalDesk")) return;
             EnsureUpdateReady();
-            StatusText = $"正在连接下载服务器，准备下载 {release.Version}…";
+            SetStatus($"正在连接下载服务器，准备下载 {release.Version}…", SettingsStatusKind.Progress);
             downloading = true;
             // Posted byte counts must never overwrite a later phase or a terminal message.
             var progress = new Progress<DownloadProgress>(value =>
@@ -74,23 +74,26 @@ public sealed partial class SettingsViewModel
                 {
                     downloading = false;
                     UpdateIndeterminate = true;
-                    StatusText = "下载完成，正在核对产品和版本…";
+                    SetStatus("下载完成，正在核对产品和版本…", SettingsStatusKind.Progress);
                 },
                 installing: () =>
                 {
                     InstallingUpdate = true;
-                    StatusText = $"正在替换程序并启动 {release.Version}…";
+                    SetStatus($"正在替换程序并启动 {release.Version}…", SettingsStatusKind.Progress);
                 });
             restart = true;
         }
         catch (OperationCanceledException)
         {
-            StatusText = ct.IsCancellationRequested ? "已取消更新。" : "检查或下载更新超时，请稍后重试。";
+            if (ct.IsCancellationRequested)
+                SetStatus("已取消更新。", SettingsStatusKind.Warning);
+            else
+                SetStatus("检查或下载更新超时，请稍后重试。", SettingsStatusKind.Error);
         }
         catch (Exception ex)
         {
             StartupLog.Log(ex, "Updating CalDesk");
-            StatusText = ex switch
+            var message = ex switch
             {
                 UnauthorizedAccessException => "程序目录没有写入权限。请将 CalDesk 放入可写目录后重试。",
                 HttpRequestException => "无法获取 GitHub 更新，请检查网络后重试。",
@@ -98,6 +101,7 @@ public sealed partial class SettingsViewModel
                 InvalidOperationException => ex.Message,
                 _ => "更新失败，请检查程序目录权限和磁盘空间，或手动安装正式版。"
             };
+            SetStatus(message, SettingsStatusKind.Error);
         }
         finally
         {

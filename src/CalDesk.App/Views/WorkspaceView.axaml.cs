@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -10,16 +11,24 @@ namespace CalDesk.App.Views;
 
 internal sealed partial class WorkspaceView : UserControl
 {
+    private static readonly CultureInfo ZhCulture = CultureInfo.GetCultureInfo("zh-CN");
+    private static readonly TimeSpan LoadingHintDelay = TimeSpan.FromMilliseconds(120);
     private readonly WorkspaceNavigation _nav = new(LocalToday);
     private readonly WorkspaceActions _actions;
     private readonly Func<DateOnly, DateOnly, CancellationToken, Task<WorkspaceData>> _read;
     private readonly AgendaPane _agenda = new(), _detail = new();
     private readonly CalendarPane _calendar = new();
+    private readonly MotionPlayer _calendarMotion, _agendaMotion, _detailMotion;
     private readonly TextBlock _interval = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private WorkspaceData? _data;
     private WorkspaceState? _loaded;
+    private WorkspaceState? _renderedState;
     private CancellationTokenSource? _pending;
+    private CancellationTokenSource? _loadingHint;
     internal Button FormToggle { get; } = new();
+    internal int LoadingHintShownCount { get; private set; }
+    internal int RenderCount { get; private set; }
+    internal bool IsLoading => _pending != null;
     private static DateOnly LocalToday => DateOnly.FromDateTime(DateTime.Today);
     internal event Action<bool>? CompactChanged;
     internal WorkspaceState State => _nav.Current;
@@ -38,6 +47,9 @@ internal sealed partial class WorkspaceView : UserControl
             Range = Range
         };
         InitializeComponent();
+        _calendarMotion = new MotionPlayer(_calendar);
+        _agendaMotion = new MotionPlayer(_agenda);
+        _detailMotion = new MotionPlayer(_detail);
         WorkspaceIcons.Set(CompactAdd, WorkspaceIcons.Add, "新建日程或待办 (Ctrl+N)");
         Main.Children.Add(_agenda);
         Main.Children.Add(_calendar);
@@ -77,7 +89,14 @@ internal sealed partial class WorkspaceView : UserControl
         Ranges.Children.Add(Nav("加载更多", () => Range(State.Start, State.End.AddDays(30))));
         SizeChanged += (_, _) => LayoutPanes();
         AttachedToVisualTree += (_, _) => Refresh();
-        DetachedFromVisualTree += (_, _) => _pending?.Cancel();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _pending?.Cancel();
+            CancelLoadingHint();
+            _calendar.CancelMotion();
+            _agenda.CancelMotion();
+            _detail.CancelMotion();
+        };
         AddHandler(KeyDownEvent, Shortcut, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Header();
     }
@@ -135,8 +154,40 @@ internal sealed partial class WorkspaceView : UserControl
         // The old controls still carry the previous date until the new read succeeds.
         Main.IsEnabled = Right.IsEnabled = _loaded == State;
         _pending?.Cancel();
-        _pending = new();
-        _ = LoadAsync(State, _pending);
+        CancelLoadingHint();
+        var request = new CancellationTokenSource();
+        _pending = request;
+        StartLoadingHint(request);
+        _ = LoadAsync(State, request);
+    }
+
+    private void StartLoadingHint(CancellationTokenSource request)
+    {
+        // Do not show any spinner/bar for instant local cache reads: the indicator is
+        // only armed after 120ms, and cancelling the request/cell also cancels the hint.
+        var hint = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
+        _loadingHint = hint;
+        _ = ShowLoadingHintAsync(hint.Token, request);
+    }
+
+    private async Task ShowLoadingHintAsync(CancellationToken token, CancellationTokenSource request)
+    {
+        try
+        {
+            await Task.Delay(LoadingHintDelay, token);
+            if (token.IsCancellationRequested || request != _pending || _loaded == State) return;
+            LoadIndicator.IsVisible = true;
+            LoadingHintShownCount++;
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void CancelLoadingHint()
+    {
+        _loadingHint?.Cancel();
+        _loadingHint?.Dispose();
+        _loadingHint = null;
+        if (LoadIndicator != null) LoadIndicator.IsVisible = false;
     }
 
     private async Task LoadAsync(WorkspaceState state, CancellationTokenSource request)
@@ -147,6 +198,7 @@ internal sealed partial class WorkspaceView : UserControl
             if (request.IsCancellationRequested) return;
             _data = data;
             _loaded = state;
+            CancelLoadingHint();
             SetSyncPartial(_syncPartial);
             Render();
             Main.IsEnabled = Right.IsEnabled = true;
@@ -161,7 +213,11 @@ internal sealed partial class WorkspaceView : UserControl
         }
         finally
         {
-            if (request == _pending) _pending = null;
+            if (request == _pending)
+            {
+                _pending = null;
+                CancelLoadingHint();
+            }
             request.Dispose();
         }
     }
@@ -169,17 +225,18 @@ internal sealed partial class WorkspaceView : UserControl
     private void Header()
     {
         var s = State;
+        var today = LocalToday;
         var list = s.Mode == WorkspaceMode.List;
         Grid.SetColumn(DateGroup, s.Compact ? 0 : 1);
         Grid.SetColumnSpan(DateGroup, s.Compact ? 2 : 1);
         DateGroup.HorizontalAlignment = s.Compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         DateLabel.MinWidth = s.Compact ? 0 : 102;
-        DateLabel.Content = s.Compact ? s.Selected.ToString("M月d日 ddd", System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))
+        DateLabel.Content = s.Compact ? s.Selected.ToString("M月d日 ddd", ZhCulture)
             : s.Selected.ToString("yyyy年M月");
         _interval.Text = s.Start.Year == s.End.Year
             ? $"{s.Start:M/d} – {s.End:M/d}" : $"{s.Start:yyyy/M/d} – {s.End:yyyy/M/d}";
-        AutomationProperties.SetName(DateLabel, $"{(s.Selected == LocalToday ? "今天" : "选中")} {s.Selected:yyyy-MM-dd}");
-        AutomationProperties.SetName(Today, $"回到今天 {LocalToday:yyyy-MM-dd}");
+        AutomationProperties.SetName(DateLabel, $"{(s.Selected == today ? "今天" : "选中")} {s.Selected:yyyy-MM-dd}");
+        AutomationProperties.SetName(Today, $"回到今天 {today:yyyy-MM-dd}");
         WorkspaceIcons.Set(FormToggle, s.Compact ? WorkspaceIcons.Expand : WorkspaceIcons.Collapse, s.Compact ? "展开" : "收起");
         CompactAdd.IsVisible = Quick.IsVisible = s.Compact;
         NewEvent.IsVisible = ModeBar.IsVisible = !s.Compact;
@@ -208,10 +265,17 @@ internal sealed partial class WorkspaceView : UserControl
     private void Render()
     {
         if (_data is not { } data || _loaded != State) return;
+        RenderCount++;
         var s = State;
+        var previous = _renderedState;
+        var changed = previous is { } p && !Equals(p, s);
+        _renderedState = s;
+
         if (s.Compact)
         {
             _agenda.Render(s, data, _actions);
+            if (changed && ShouldAnimate(previous!, s))
+                PlayMainMotion(previous!, s, _agendaMotion);
             return;
         }
 
@@ -219,5 +283,32 @@ internal sealed partial class WorkspaceView : UserControl
         if (s.Mode == WorkspaceMode.List) _agenda.Render(schedule, data, _actions);
         else _calendar.Render(schedule, data, _actions);
         _detail.Render(s with { Sidebar = true, IncludeEvents = false }, data, _actions);
+        if (changed && ShouldAnimate(previous!, s))
+        {
+            PlayMainMotion(previous!, s, s.Mode == WorkspaceMode.List ? _agendaMotion : _calendarMotion);
+            if (previous!.Compact != s.Compact)
+                _detailMotion.Play(fromOpacity: 0.94, offsetX: 0, offsetY: 4, durationMs: 150, minWidth: 240, minHeight: 200);
+        }
+    }
+
+    private static bool ShouldAnimate(WorkspaceState previous, WorkspaceState current)
+    {
+        if (previous.Compact != current.Compact) return true;
+        if (previous.Selected != current.Selected || previous.Start != current.Start || previous.End != current.End) return true;
+        return !current.Compact && previous.Mode != current.Mode;
+    }
+
+    private static void PlayMainMotion(WorkspaceState previous, WorkspaceState current, MotionPlayer motion)
+    {
+        var modeChange = previous.Compact != current.Compact || previous.Mode != current.Mode;
+        double offsetX = 0, offsetY = 4;
+        if (!modeChange)
+        {
+            offsetY = 0;
+            if (previous.Selected != current.Selected) offsetX = previous.Selected < current.Selected ? 6 : -6;
+            else if (previous.Start != current.Start) offsetX = previous.Start < current.Start ? 6 : -6;
+            else if (previous.End != current.End) offsetX = previous.End < current.End ? 6 : -6;
+        }
+        motion.Play(fromOpacity: 0.94, offsetX: offsetX, offsetY: offsetY, durationMs: 150, minWidth: 360, minHeight: 200);
     }
 }

@@ -3,6 +3,9 @@ using CalDesk.Core.Models;
 
 namespace CalDesk.App.Services;
 
+/// <summary>A snapshot of the task editor, used to start a new event without touching the task.</summary>
+public sealed record TodoEventDraft(string Title, string Notes, DateOnly? Due);
+
 /// <summary>A task draft; callers retain it when a conditional write fails.</summary>
 public sealed class TodoEditor
 {
@@ -36,6 +39,7 @@ public sealed class TodoEditor
     public bool CanEdit => _item.CanToggle && !_list.IsReadOnly;
     public string? ReadOnlyReason => _list.IsReadOnly ? "清单只读" : _item.ReadOnlyReason;
     public string ListName => _list.DisplayName ?? "";
+    public CalendarInfo List => _list;
     public string? OriginalDue => _item.Due;
     internal TodoCalendarDue? DueValue => TodoDueDate.FromIcal(_item.DueValue);
     public int Remaining => Steps?.Count(x => !x.Completed) ?? 0;

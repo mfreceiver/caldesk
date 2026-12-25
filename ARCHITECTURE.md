@@ -95,3 +95,11 @@ QuickAddViewModel 先通过 TodoSession 读取账户的本地清单。缓存为�
 ### 2026-12-24 更新后的临时文件
 
 新进程发出交接信号时仍保留旧程序。App.StartAsync 完成数据库、主窗口和各项启动服务初始化后，Windows 单文件版由 AppUpdate 在后台清理程序目录中的旧版备份。清理失败仅记日志，下次启动重试。
+
+### 2026-12-25 集合管理契约、统一工作流与设计系统
+
+- `Core/Services/ICollectionManagement.cs` 定义纯契约：`ICalDavCollectionClient`（`DiscoverHomeSetAsync`、`CreateCollectionAsync`、`UpdateCollectionAsync`、`DeleteCollectionAsync`）、`ICalendarCollectionManager` 与 `ITodoListManager`（本地安全摘要、元数据更新、缺失集合事务清理），不破坏既有 `ICalDavClient` 与 `ITodoStore` 签名。
+- `CalDav/CalDavClient.Collections.cs` 实现 `MKCALENDAR`（`VEVENT`/`VTODO`）、`PROPPATCH`（逐属性校验 `207 Multi-Status`）与 `DELETE`（解析 `207`，拒绝越界/跨源/删除 home-set）；`Storage/CalendarRepository.cs` 与 `Storage/TodoStore.cs` 实现本地安全统计与缺失集合原子移除（未改数据库 schema v5）。
+- `App/Services/CollectionManagementHooks.cs` 在 `App.Dialogs.cs` 将上述后端接入 `SettingsViewModel.ICollectionManagementHooks`，统一中文错误文案并拦截未上传/冲突/只读集合的远端删除。`CalendarDiscovery.ApplyPushedMetadata` 专门用于创建/推送成功后的权威回写（与发现阶段本地颜色优先区分）。
+- `App/Views/WorkspaceMotion.cs` 提供轻量可取消的 `Opacity` + `TranslateTransform` 过渡；`WorkspaceView` 增加 120ms 延迟无闪烁加载提示并保留未加载日期禁用写入不变量；`CalendarPane` / `AgendaPane` 增加快照跳过重复渲染、待办统计/筛选/分组折叠记忆与惰性右键菜单。
+- `QuickAddWindow` / `TodoEditorWindow` / `TodoConflictWindow` / `TodoSaveRecoveryWindow` 统一表单语言、色点标识、快捷日期/时长/提醒 chips、窗内错误横幅及非破坏性「待办 → 日程」桥接；`Themes/` 扩展不透明层级与语义色令牌、控件级轻量 `Transitions` 与可复用视觉原语（保持 R7 不透明原则）。

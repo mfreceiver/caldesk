@@ -103,3 +103,10 @@
 
 - 旧程序仅用于替换和启动交接期间的恢复。新版初始化成功后清理历次更新留下的旧版文件，用户需要回退时从 GitHub Releases 下载。
 - 清理只接受当前程序名加 `.previous` 或 `.previous.<32 位 GUID>`，跳过重解析点，并核对产品名与文件版本。保留同版、新版和无法确认身份的文件。
+
+### 2026-12-25 集合管理安全契约与推送回写语义
+
+- 远端集合 CRUD 通过独立接口 `ICalDavCollectionClient` 扩展，避免破坏既有 `ICalDavClient` 测试替身；本地移除缺失集合默认拒绝在线项及未上传/冲突项，远端 `DELETE` 先解析 `207 Multi-Status` 再判定成功，防止多状态失败被吞掉。
+- 发现阶段保留既有「本地非空颜色优先」，创建或 `PROPPATCH` 推送成功后改用 `CalendarDiscovery.ApplyPushedMetadata` 按服务端确认值回写（含清空颜色）；元数据回读失败时回退请求/本地已知元数据，避免误报失败。
+- 「待办 → 日程」转换采用非破坏性预填快照，保留原待办由用户决定是否删除；`TodoEditorWindow` 保存错误改用窗内横幅，不再覆盖窗口标题。
+- 动效仅作用于 `Opacity` / `RenderTransform` 与模板单层控件，保持 R7 全不透明表面、零重阴影；待办清单本地配色与顺序偏好通过向后兼容的 `TodoPreferences` 持久化，不修改数据库 schema v5。

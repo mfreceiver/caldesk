@@ -14,34 +14,102 @@ namespace CalDesk.App.Views;
 /// <summary>Calendar surfaces driven entirely by the workspace snapshot.</summary>
 internal sealed partial class CalendarPane : UserControl
 {
+    private static readonly System.Globalization.CultureInfo ZhCulture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+    private static readonly string[] WeekdayNames = ["一", "二", "三", "四", "五", "六", "日"];
+    private readonly MotionPlayer _motion;
+    private WorkspaceState? _renderedState;
+    private WorkspaceData? _renderedData;
+    private WorkspaceActions? _renderedActions;
+    private bool _invalidate;
     private (DateOnly Day, Point Position, ulong Time)? _lastTap;
     private DateTime _lastWheel;
 
-    public CalendarPane() { }
+    internal int RenderCount { get; private set; }
+    internal int SkippedRenderCount { get; private set; }
+    internal bool MotionActive => _motion.IsAnimating;
+
+    public CalendarPane() { _motion = new MotionPlayer(this); }
+
+    internal void Invalidate() => _invalidate = true;
+    internal void CancelMotion() => _motion.Cancel();
+    internal bool PlayTransition(bool horizontal, bool forward, double minWidth = 360)
+    {
+        if (!IsVisible) return false;
+        var offsetX = horizontal ? (forward ? 6 : -6) : 0;
+        var offsetY = horizontal ? 0 : 4;
+        return _motion.Play(0.94, offsetX, offsetY, 150, minWidth, 200);
+    }
 
     public void Render(WorkspaceState state, WorkspaceData data, WorkspaceActions actions)
     {
+        if (!_invalidate && ReferenceEquals(_renderedData, data) && Equals(_renderedState, state) &&
+            ReferenceEquals(_renderedActions, actions))
+        {
+            SkippedRenderCount++;
+            return;
+        }
+        _invalidate = false;
+        _renderedState = state;
+        _renderedData = data;
+        _renderedActions = actions;
+        _motion.Cancel();
+        RenderCount++;
+        var today = DateOnly.FromDateTime(DateTime.Today);
         Content = state.Mode switch
         {
-            WorkspaceMode.Month => Month(state, data, actions),
-            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions),
+            WorkspaceMode.Month => Month(state, data, actions, today),
+            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions, today),
             _ => new TextBlock()
         };
     }
 
-    private Control Month(WorkspaceState state, WorkspaceData data, WorkspaceActions actions)
+    private Control Month(WorkspaceState state, WorkspaceData data, WorkspaceActions actions, DateOnly today)
     {
         var outer = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(2) };
         var headers = new UniformGrid { Columns = 7 };
-        foreach (var name in new[] { "一", "二", "三", "四", "五", "六", "日" })
-            headers.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 4) });
+        for (var i = 0; i < WeekdayNames.Length; i++)
+        {
+            var header = new TextBlock { Text = WeekdayNames[i], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 4) };
+            if (i >= 5) header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("MutedForegroundBrush"));
+            else header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("ForegroundBrush"));
+            headers.Children.Add(header);
+        }
         outer.Children.Add(headers);
         var days = new UniformGrid { Columns = 7, Rows = 6 };
         var start = state.Start;
+        var monthView = new Grid();
+        var dropHighlight = new Border
+        {
+            IsVisible = false,
+            IsHitTestVisible = false,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Tag = "drop-highlight"
+        };
+        dropHighlight.Bind(Border.BackgroundProperty, dropHighlight.GetResourceObservable("AccentSoftBrush"));
+        dropHighlight.Bind(Border.BorderBrushProperty, dropHighlight.GetResourceObservable("AccentBrush"));
+        void Highlight(DateOnly? target)
+        {
+            if (target is not { } date) { dropHighlight.IsVisible = false; return; }
+            var index = date.DayNumber - start.DayNumber;
+            if (index < 0 || index >= 42 || days.Bounds.Width <= 0 || days.Bounds.Height <= 0)
+            {
+                dropHighlight.IsVisible = false;
+                return;
+            }
+            var cellWidth = days.Bounds.Width / 7;
+            var cellHeight = days.Bounds.Height / 6;
+            dropHighlight.Width = cellWidth;
+            dropHighlight.Height = cellHeight;
+            dropHighlight.Margin = new Thickness((index % 7) * cellWidth, (index / 7) * cellHeight, 0, 0);
+            dropHighlight.IsVisible = true;
+        }
         for (var i = 0; i < 42; i++)
         {
             var day = start.AddDays(i);
-            days.Children.Add(DayCell(day, state, data, actions, days));
+            days.Children.Add(DayCell(day, state, data, actions, days, today, Highlight));
         }
         DateOnly? anchorDay = null;
         days.PointerCaptureLost += (_, _) => anchorDay = null;
@@ -79,7 +147,10 @@ internal sealed partial class CalendarPane : UserControl
                 actions.Select(end);
             }
         };
-        Grid.SetRow(days, 1); outer.Children.Add(days);
+        monthView.Children.Add(days);
+        monthView.Children.Add(dropHighlight);
+        Grid.SetRow(monthView, 1);
+        outer.Children.Add(monthView);
         outer.PointerWheelChanged += (_, e) =>
         {
             if (DateTime.UtcNow - _lastWheel < TimeSpan.FromMilliseconds(350)) { e.Handled = true; return; }
@@ -88,42 +159,65 @@ internal sealed partial class CalendarPane : UserControl
         return outer;
     }
 
-    private static Control DayCell(DateOnly day, WorkspaceState state, WorkspaceData data, WorkspaceActions actions, UniformGrid days)
+    private static Control DayCell(DateOnly day, WorkspaceState state, WorkspaceData data, WorkspaceActions actions,
+        UniformGrid days, DateOnly today, Action<DateOnly?> highlight)
     {
-        var today = day == DateOnly.FromDateTime(DateTime.Today);
+        var isToday = day == today;
+        var isSelected = day == state.Selected;
+        var inMonth = day.Month == state.Selected.Month;
+        var isWeekend = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+        var accent = isSelected || isToday;
         var number = new TextBlock
         {
-            Text = day.Day.ToString(),
+            Text = day.Day.ToString(System.Globalization.CultureInfo.InvariantCulture),
             VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = day == state.Selected || today ? FontWeight.SemiBold : FontWeight.Normal
+            FontWeight = accent ? FontWeight.SemiBold : FontWeight.Normal,
+            Opacity = inMonth ? 1 : 0.55
         };
-        number.Bind(ForegroundProperty, number.GetResourceObservable(day.Month == state.Selected.Month ? "ForegroundBrush" : "MutedForegroundBrush"));
+        var foregroundKey = accent ? "AccentTextBrush" : !inMonth || isWeekend ? "MutedForegroundBrush" : "ForegroundBrush";
+        number.Bind(ForegroundProperty, number.GetResourceObservable(foregroundKey));
         var border = new Border
         {
             Background = Brushes.Transparent,
             ClipToBounds = true,
-            BorderThickness = day == state.Selected || today ? new Thickness(2) : new Thickness(0, 0, 1, 1),
-            Padding = day == state.Selected || today ? new Thickness(2, 0) : new Thickness(4, 2, 3, 1)
+            BorderThickness = accent ? new Thickness(2) : new Thickness(0, 0, 1, 1),
+            Padding = accent ? new Thickness(2, 0) : new Thickness(4, 2, 3, 1),
+            Tag = !inMonth ? "outside-month" : isWeekend ? "weekend" : "day"
         };
         var events = state.IncludeEvents && data.Days.TryGetValue(day, out var entries) ? entries : [];
-        if (today) ToolTip.SetTip(number, "今天");
+        if (isToday) ToolTip.SetTip(number, "今天");
+        else if (isSelected) ToolTip.SetTip(number, "选中日期");
+        else if (isWeekend) ToolTip.SetTip(number, "周末");
         Avalonia.Automation.AutomationProperties.SetAutomationId(number, $"WorkspaceDay-{day:yyyy-MM-dd}");
-        var stack = new MonthRows(number, events.Count);
+        var stack = new MonthRows(number, events.Count, () => actions.OpenDay(day));
         border.Child = stack;
-        foreach (var item in events.Take(6))
+        var take = Math.Min(6, events.Count);
+        for (var i = 0; i < take; i++)
         {
+            var item = events[i];
             var button = new Button();
             button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
             WorkspaceColor.Paint(button, item, data);
             ToolTip.SetTip(button, item.TooltipText);
             button.Click += (_, _) => actions.EditEvent(item.EventId);
-            EnableDrag(button, days, p => MonthTarget(p, days, state.Start), day, target => actions.MoveEvent(item, target), () => actions.EditEvent(item.EventId));
+            EnableDrag(button, days, p => MonthTarget(p, days, state.Start), day, target => actions.MoveEvent(item, target),
+                () => actions.EditEvent(item.EventId), highlight);
             stack.AddRow(button, item.Summary);
         }
-        border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(day == state.Selected ? "AccentBrush" : today ? "TodayBorderBrush" : "BorderBrush"));
-        if (today) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoftBrush"));
-        var addEvent = new MenuItem { Header = "新建日程" }; addEvent.Click += (_, _) => actions.AddEvent(day);
-        border.ContextMenu = new ContextMenu { Items = { addEvent } };
+        border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(isSelected ? "AccentBrush" : isToday ? "TodayBorderBrush" : "BorderBrush"));
+        if (accent) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoftBrush"));
+        ContextMenu? menu = null;
+        border.ContextRequested += (_, e) =>
+        {
+            if (menu == null)
+            {
+                var addEvent = new MenuItem { Header = "新建日程" };
+                addEvent.Click += (_, _) => actions.AddEvent(day);
+                menu = new ContextMenu { Items = { addEvent } };
+            }
+            menu.Open(border);
+            e.Handled = true;
+        };
         return border;
     }
 
@@ -135,10 +229,13 @@ internal sealed partial class CalendarPane : UserControl
         private double Pitch => Row + 1;
         private readonly TextBlock _more = new() { VerticalAlignment = VerticalAlignment.Center };
         private readonly int _total;
+        private readonly Action? _openDay;
+        private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
-        public MonthRows(TextBlock number, int total)
+        public MonthRows(TextBlock number, int total, Action? openDay = null)
         {
             _total = total;
+            _openDay = openDay;
             this.Bind(TextBlock.FontSizeProperty, this.GetResourceObservable("FontBase"));
             var header = new DockPanel { ClipToBounds = true };
             DockPanel.SetDock(_more, Dock.Right);
@@ -148,6 +245,16 @@ internal sealed partial class CalendarPane : UserControl
             number.Bind(TextBlock.FontSizeProperty, number.GetResourceObservable("FontBase"));
             _more.Bind(ForegroundProperty, _more.GetResourceObservable("MutedForegroundBrush"));
             _more.Bind(TextBlock.FontSizeProperty, _more.GetResourceObservable("FontBody"));
+            if (_openDay != null)
+            {
+                _more.Cursor = HandCursor;
+                _more.PointerPressed += (_, e) =>
+                {
+                    if (string.IsNullOrEmpty(_more.Text)) return;
+                    _openDay();
+                    e.Handled = true;
+                };
+            }
         }
 
         public void AddRow(Button button, string title)
@@ -208,7 +315,8 @@ internal sealed partial class CalendarPane : UserControl
         return null;
     }
 
-    private static void EnableDrag(Control control, Control surface, Func<Point, DateOnly?> hit, DateOnly source, Action<DateOnly> drop, Action? click = null)
+    private static void EnableDrag(Control control, Control surface, Func<Point, DateOnly?> hit, DateOnly source,
+        Action<DateOnly> drop, Action? click = null, Action<DateOnly?>? highlight = null)
     {
         Point? origin = null;
         control.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
@@ -218,13 +326,20 @@ internal sealed partial class CalendarPane : UserControl
             e.Pointer.Capture(control);
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        control.PointerCaptureLost += (_, _) => origin = null;
+        control.PointerCaptureLost += (_, _) => { origin = null; highlight?.Invoke(null); };
+        control.PointerMoved += (_, e) =>
+        {
+            if (origin is null) return;
+            var target = hit(e.GetPosition(surface));
+            highlight?.Invoke(target != source ? target : null);
+        };
         control.PointerReleased += (_, e) =>
         {
             if (origin is not { } initial) return;
             origin = null;
             var point = e.GetPosition(surface);
             e.Pointer.Capture(null);
+            highlight?.Invoke(null);
             // Pointer capture also delivers releases over clipped rows outside the viewport.
             if (surface.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
                 !new Rect(viewport.Bounds.Size).Contains(e.GetPosition(viewport))) return;
@@ -236,10 +351,9 @@ internal sealed partial class CalendarPane : UserControl
 
     private const double TimelineHourHeight = 64;
 
-    private static Control Timeline(WorkspaceState state, WorkspaceData data, WorkspaceActions actions)
+    private static Control Timeline(WorkspaceState state, WorkspaceData data, WorkspaceActions actions, DateOnly today)
     {
-        var culture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var culture = ZhCulture;
         var columns = new Grid();
         columns.Bind(Panel.BackgroundProperty, columns.GetResourceObservable("SurfaceBrush"));
         columns.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(58)));
@@ -304,6 +418,36 @@ internal sealed partial class CalendarPane : UserControl
         Grid.SetRowSpan(gutterRule, hasAllDay ? 2 : 1);
         columns.Children.Add(gutterRule);
 
+        var dropHighlight = new Border
+        {
+            IsVisible = false,
+            IsHitTestVisible = false,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Opacity = 0.65,
+            Tag = "drop-highlight"
+        };
+        dropHighlight.Bind(Border.BackgroundProperty, dropHighlight.GetResourceObservable("AccentSoftBrush"));
+        dropHighlight.Bind(Border.BorderBrushProperty, dropHighlight.GetResourceObservable("AccentBrush"));
+        Grid.SetColumn(dropHighlight, 1);
+        Grid.SetRow(dropHighlight, 2);
+        Grid.SetRowSpan(dropHighlight, 24);
+        columns.Children.Add(dropHighlight);
+        void Highlight(DateOnly? target)
+        {
+            if (target is { } date)
+            {
+                var index = dates.IndexOf(date);
+                if (index >= 0)
+                {
+                    Grid.SetColumn(dropHighlight, index + 1);
+                    dropHighlight.IsVisible = true;
+                    return;
+                }
+            }
+            dropHighlight.IsVisible = false;
+        }
+
         for (var hour = 0; hour < 24; hour++)
         {
             var label = new TextBlock
@@ -346,36 +490,51 @@ internal sealed partial class CalendarPane : UserControl
             columns.Children.Add(timeline);
             if (state.IncludeEvents && data.Days.TryGetValue(day, out var events))
             {
-                foreach (var item in events.Where(x => x.IsAllDay))
+                List<OccurrenceItem>? timed = null;
+                foreach (var item in events)
                 {
-                    var button = EventButton(item, actions, data);
-                    EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(item, target), () => actions.EditEvent(item.EventId));
-                    allDay.Children.Add(button);
+                    if (item.IsAllDay)
+                    {
+                        var button = EventButton(item, actions, data);
+                        EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(item, target),
+                            () => actions.EditEvent(item.EventId), Highlight);
+                        allDay.Children.Add(button);
+                    }
+                    else (timed ??= new List<OccurrenceItem>()).Add(item);
                 }
-                var placements = LayoutEvents(day, events.Where(x => !x.IsAllDay).ToArray());
-                var lanes = Math.Max(1, placements.Select(x => x.Lane + 1).DefaultIfEmpty(1).Max());
-                timeline.MinWidth = lanes * 120;
-                foreach (var placement in placements)
+                if (timed is { Count: > 0 })
                 {
-                    var button = EventButton(placement.Item, actions, data);
-                    EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(placement.Item, target), () => actions.EditEvent(placement.Item.EventId));
-                    button.Width = 116;
-                    button.Height = placement.Height;
-                    Canvas.SetLeft(button, placement.Lane * 120 + 2);
-                    Canvas.SetTop(button, placement.Top);
-                    timeline.Children.Add(button);
+                    var placements = LayoutEvents(day, timed);
+                    var maxLane = 1;
+                    foreach (var placement in placements) maxLane = Math.Max(maxLane, placement.Lane + 1);
+                    timeline.MinWidth = maxLane * 120;
+                    foreach (var placement in placements)
+                    {
+                        var button = EventButton(placement.Item, actions, data);
+                        EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(placement.Item, target),
+                            () => actions.EditEvent(placement.Item.EventId), Highlight);
+                        button.Width = 116;
+                        button.Height = placement.Height;
+                        Canvas.SetLeft(button, placement.Lane * 120 + 2);
+                        Canvas.SetTop(button, placement.Top);
+                        timeline.Children.Add(button);
+                    }
                 }
             }
         }
         DateOnly? Hit(Point point)
         {
-            var bounds = headers.Select(header =>
+            if (columns.Bounds.Height <= 0) return null;
+            for (var i = 0; i < headers.Count; i++)
             {
-                var position = header.TranslatePoint(new Point(), columns) ?? new Point();
-                return new Rect(position.X, 0, header.Bounds.Width, columns.Bounds.Height);
-            }).ToArray();
-            var index = DropColumn(point, bounds);
-            return index is { } value ? dates[value] : null;
+                var header = headers[i];
+                if (header.Bounds.Width <= 0) continue;
+                if (header.TranslatePoint(new Point(), columns) is not { } origin) continue;
+                if (point.X >= origin.X && point.X <= origin.X + header.Bounds.Width &&
+                    point.Y >= 0 && point.Y <= columns.Bounds.Height)
+                    return dates[i];
+            }
+            return null;
         }
         var scroll = new ScrollViewer { Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         scroll.Bind(BackgroundProperty, scroll.GetResourceObservable("SurfaceBrush"));
@@ -505,6 +664,8 @@ internal sealed partial class CalendarPane : UserControl
         private static readonly StyledProperty<IBrush?> TintProperty =
             AvaloniaProperty.Register<TimelineRules, IBrush?>("Tint");
         private readonly double _tint;
+        private Pen? _pen;
+        private IBrush? _penBrush;
 
         static TimelineRules() => AffectsRender<TimelineRules>(RuleProperty, TintProperty);
 
@@ -518,21 +679,32 @@ internal sealed partial class CalendarPane : UserControl
 
         public override void Render(DrawingContext context)
         {
+            if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
             if (GetValue(RuleProperty) is not { } brush) return;
+            if (!ReferenceEquals(brush, _penBrush) || _pen == null)
+            {
+                _penBrush = brush;
+                _pen = new Pen(brush, 1);
+            }
             if (_tint > 0 && GetValue(TintProperty) is { } tint)
             {
                 using (context.PushOpacity(_tint))
                     context.FillRectangle(tint, new Rect(Bounds.Size));
             }
-            var pen = new Pen(brush, 1);
+            var pen = _pen;
             context.DrawLine(pen, new Point(.5, 0), new Point(.5, Bounds.Height));
             for (var hour = 0; hour < 24; hour++)
             {
                 var y = hour * TimelineHourHeight + .5;
                 context.DrawLine(pen, new Point(0, y), new Point(Bounds.Width, y));
-                y += TimelineHourHeight / 2;
-                using (context.PushOpacity(.35))
+            }
+            using (context.PushOpacity(.35))
+            {
+                for (var hour = 0; hour < 24; hour++)
+                {
+                    var y = hour * TimelineHourHeight + TimelineHourHeight / 2 + .5;
                     context.DrawLine(pen, new Point(0, y), new Point(Bounds.Width, y));
+                }
             }
         }
     }

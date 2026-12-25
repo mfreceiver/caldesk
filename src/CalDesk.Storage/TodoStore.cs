@@ -4,7 +4,7 @@ using CalDesk.Core.Services;
 namespace CalDesk.Storage;
 
 /// <summary>Persistent task drafts and their independent outbox.</summary>
-public sealed class TodoStore(CalDeskDatabase database) : ITodoStore
+public sealed class TodoStore(CalDeskDatabase database) : ITodoStore, ITodoListManager
 {
     private async Task<int> ExecuteAsync(string sql, Guid account, string list, string? href, CancellationToken ct, params (string, object?)[] extra)
     {
@@ -127,4 +127,86 @@ public sealed class TodoStore(CalDeskDatabase database) : ITodoStore
         else
             await ExecuteAsync("UPDATE todo_resources SET etag=remote_etag, revision=revision+1, conflict=0, remote_data=NULL, remote_etag=NULL WHERE account_id=$account AND list_url=$list AND href=$href AND conflict=1", accountId, listUrl, href, ct);
     }, ct);
+
+    public async Task<CollectionSafetySummary?> GetListSafetySummaryAsync(Guid accountId, string listUrl, CancellationToken ct = default)
+    {
+        ValidateListUrl(listUrl);
+        await using var lease = await database.LeaseCommandAsync();
+        await using var cmd = lease.CreateCommand();
+        cmd.CommandText = """
+            SELECT l.is_read_only, l.is_missing,
+                   (SELECT COUNT(*) FROM todo_resources r
+                    WHERE r.account_id=l.account_id AND r.list_url=l.remote_url AND r.conflict=0
+                      AND (r.dirty=1 OR EXISTS (SELECT 1 FROM todo_outbox o
+                                                WHERE o.account_id=r.account_id AND o.list_url=r.list_url AND o.href=r.href))),
+                   (SELECT COUNT(*) FROM todo_resources r
+                    WHERE r.account_id=l.account_id AND r.list_url=l.remote_url AND r.conflict=1),
+                   (SELECT COUNT(*) FROM todo_resources r
+                    WHERE r.account_id=l.account_id AND r.list_url=l.remote_url)
+            FROM todo_lists l
+            WHERE l.account_id=$account AND l.remote_url=$list
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId.ToString());
+        cmd.Parameters.AddWithValue("$list", listUrl);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            return null;
+        return new CollectionSafetySummary(
+            PendingUploadCount: (int)reader.GetInt64(2),
+            ConflictCount: (int)reader.GetInt64(3),
+            CachedItemCount: (int)reader.GetInt64(4),
+            IsMissingOnServer: reader.GetInt32(1) != 0,
+            IsReadOnly: reader.GetInt32(0) != 0);
+    }
+
+    public async Task UpdateListMetadataAsync(Guid accountId, string listUrl, CollectionUpdateRequest request, CancellationToken ct = default)
+    {
+        ValidateListUrl(listUrl);
+        if (request is null)
+            throw new CollectionOperationException("Collection update request is required.", CollectionOperationError.InvalidInput);
+        if (request.ColorHex is not null || request.Description is not null)
+            throw new CollectionOperationException("Task lists only support updating the local display name.", CollectionOperationError.InvalidInput);
+        if (request.DisplayName is null)
+            throw new CollectionOperationException("At least one collection property must be specified.", CollectionOperationError.InvalidInput);
+        var displayName = CollectionInput.NormalizeDisplayName(request.DisplayName);
+
+        await using var lease = await database.LeaseCommandAsync();
+        await using var cmd = lease.CreateCommand();
+        cmd.CommandText = "UPDATE todo_lists SET display_name=$name WHERE account_id=$account AND remote_url=$list";
+        cmd.Parameters.AddWithValue("$account", accountId.ToString());
+        cmd.Parameters.AddWithValue("$list", listUrl);
+        cmd.Parameters.AddWithValue("$name", displayName);
+        if (await cmd.ExecuteNonQueryAsync(ct) == 0)
+            throw new CollectionOperationException("Task list was not found in local storage.", CollectionOperationError.NotFound);
+    }
+
+    public Task RemoveMissingListAsync(Guid accountId, string listUrl, bool allowDiscardPending = false, CancellationToken ct = default)
+    {
+        ValidateListUrl(listUrl);
+        return database.RunInTransactionAsync(async () =>
+        {
+            var summary = await GetListSafetySummaryAsync(accountId, listUrl, ct);
+            if (summary is null)
+                throw new CollectionOperationException("Task list was not found in local storage.", CollectionOperationError.NotFound);
+            if (!summary.IsMissingOnServer)
+                throw new CollectionOperationException("Refusing to remove a task list that is still present on the server.", CollectionOperationError.SafetyBlocked);
+            if (summary.HasPendingChanges && !allowDiscardPending)
+                throw new CollectionOperationException(
+                    $"Task list has {summary.PendingUploadCount} pending upload(s) and {summary.ConflictCount} conflict(s); confirm discarding local changes before removing it.",
+                    CollectionOperationError.SafetyBlocked);
+
+            await ExecuteAsync("DELETE FROM todo_outbox WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+            await ExecuteAsync("DELETE FROM todo_resources WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+            await ExecuteAsync("DELETE FROM todo_revision_tombstones WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+            var removed = await ExecuteAsync("DELETE FROM todo_lists WHERE account_id=$account AND remote_url=$list", accountId, listUrl, null, ct);
+            if (removed != 1)
+                throw new CollectionOperationException("Task list was not found in local storage.", CollectionOperationError.NotFound);
+        }, ct);
+    }
+
+    private static void ValidateListUrl(string listUrl)
+    {
+        if (string.IsNullOrWhiteSpace(listUrl))
+            throw new CollectionOperationException("Task list URL is required.", CollectionOperationError.InvalidInput);
+    }
 }

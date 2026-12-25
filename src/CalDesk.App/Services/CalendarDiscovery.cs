@@ -88,6 +88,24 @@ public static class CalendarDiscovery
         return adopted;
     }
 
+    /// <summary>
+    /// Applies authoritative metadata read back after a successful create or PROPPATCH push.
+    /// Unlike discovery (<see cref="Merge"/>), where an existing local colour preference wins, the
+    /// pushed result is the server's confirmed state, so a cleared colour is cleared locally too.
+    /// </summary>
+    public static void ApplyPushedMetadata(CalendarInfo local, CalendarInfo remote)
+    {
+        ArgumentNullException.ThrowIfNull(local);
+        ArgumentNullException.ThrowIfNull(remote);
+        if (!string.IsNullOrWhiteSpace(remote.DisplayName))
+            local.DisplayName = remote.DisplayName.Trim();
+        local.Color = string.IsNullOrWhiteSpace(remote.Color) ? null : remote.Color.Trim();
+        local.IsReadOnly = remote.IsReadOnly;
+        local.SupportsSyncToken = remote.SupportsSyncToken;
+        local.Ctag = remote.Ctag;
+        local.IsMissingOnServer = false;
+    }
+
     /// <summary>Everything up to and including the last '/' of the URL path, e.g. "https://h/dav/home/".</summary>
     private static string? ParentPath(string url)
     {

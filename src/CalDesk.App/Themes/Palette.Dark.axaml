@@ -4,12 +4,15 @@
     <SolidColorBrush x:Key="SurfaceBrush"            Color="#FF1C2129" />
     <SolidColorBrush x:Key="HeaderBrush"             Color="#FF262D3A" />
     <SolidColorBrush x:Key="ControlBgBrush"          Color="#FF232A37" />
+    <!-- 轻层级表面：不透明；Subtle 略高于 Surface，Elevated 用于浮起卡片。 -->
+    <SolidColorBrush x:Key="SubtleSurfaceBrush"      Color="#FF202631" />
+    <SolidColorBrush x:Key="SurfaceElevatedBrush"    Color="#FF2A313D" />
 
     <SolidColorBrush x:Key="ControlHoverBrush"       Color="#FF303A4B" />
     <SolidColorBrush x:Key="ControlPressedBrush"     Color="#FF39455A" />
     <SolidColorBrush x:Key="WindowBorderBrush"       Color="#FF697587" />
 
-    <!-- text（对 #1C2129：FG 13.6:1 / Muted 6.9:1） -->
+    <!-- text（对 #1C2129：FG 13.1:1 / Muted 7.6:1 / AccentText 7.9:1） -->
     <SolidColorBrush x:Key="ForegroundBrush"         Color="#FFE5E7EB" />
     <SolidColorBrush x:Key="MutedForegroundBrush"    Color="#FFA8B2C2" />
     <SolidColorBrush x:Key="AccentTextBrush"         Color="#FF80B8FF" />
@@ -18,18 +21,27 @@
     <SolidColorBrush x:Key="BorderBrush"             Color="#FF39414F" />
     <SolidColorBrush x:Key="BorderHoverBrush"        Color="#FF4A5364" />
 
-    <!-- accent（#60A5FA 对深卡 6.9:1） -->
+    <!-- accent（#60A5FA 对深卡 7.9:1；OnAccent on Accent 7.3:1；AccentText on InfoSoft 6.2:1） -->
     <SolidColorBrush x:Key="AccentBrush"             Color="#FF60A5FA" />
     <SolidColorBrush x:Key="AccentHoverBrush"        Color="#FF3B82F6" />
     <SolidColorBrush x:Key="AccentPressedBrush"      Color="#FF3B82F6" /> <!-- R8：与 Hover 同值，白字达 AA -->
     <SolidColorBrush x:Key="AccentSoftBrush"         Color="#FF2A3A55" />
+    <SolidColorBrush x:Key="InfoSoftBrush"           Color="#FF1E344D" />
     <SolidColorBrush x:Key="TodayBorderBrush"        Color="#FF3B82F6" />
     <SolidColorBrush x:Key="SelectionBrush"          Color="#4060A5FA" />
+    <SolidColorBrush x:Key="FocusRingBrush"          Color="#FF60A5FA" />
 
-    <SolidColorBrush x:Key="DangerBrush"             Color="#FFFF9191" /> <!-- 6.4:1 -->
+    <!-- semantic status family（对 Surface 与对应 Soft 底均 ≥ 4.5:1） -->
+    <SolidColorBrush x:Key="DangerBrush"             Color="#FFFF9191" /> <!-- on Surface 7.5:1 / on DangerSoft 6.1:1 -->
+    <SolidColorBrush x:Key="DangerSoftBrush"         Color="#FF4A2529" />
+    <SolidColorBrush x:Key="WarningBrush"            Color="#FFFAC775" /> <!-- on Surface 10.4:1 / on WarningSoft 7.0:1 -->
+    <SolidColorBrush x:Key="WarningSoftBrush"        Color="#FF4A3A1E" />
+    <SolidColorBrush x:Key="SuccessBrush"            Color="#FF6EE7B7" /> <!-- on Surface 10.6:1 / on SuccessSoft 8.1:1 -->
+    <SolidColorBrush x:Key="SuccessSoftBrush"        Color="#FF1E3A2F" />
 
-    <SolidColorBrush x:Key="WarningBrush"            Color="#FFFAC775" />
-
+    <!-- neutral badge / overlay -->
+    <SolidColorBrush x:Key="BadgeBgBrush"            Color="#FF2B3442" />
+    <SolidColorBrush x:Key="BadgeForegroundBrush"    Color="#FFD2DAE7" /> <!-- on BadgeBg 8.9:1 -->
     <SolidColorBrush x:Key="HoverOverlayBrush"       Color="#1FFFFFFF" />
     <SolidColorBrush x:Key="PressedOverlayBrush"     Color="#33FFFFFF" />
     <SolidColorBrush x:Key="DayCardBrush"            Color="#12FFFFFF" />

@@ -232,8 +232,13 @@ public partial class App
         {
             var win = new SettingsWindow();
             DialogChrome.Attach(win);
+            var hooks = new CollectionManagementHooks(Store, ClientFactory, () =>
+            {
+                _windows?.Refresh();
+                NotifyTodoChanged();
+            }, RefreshTodosAsync);
             var vm = new SettingsViewModel(Store, Settings, Credentials, ClientFactory, Sync, ApplyFontSize, ApplyTheme,
-                (message, title) => ConfirmDeletion(win, message, title));
+                (message, title) => ConfirmDeletion(win, message, title), hooks);
             vm.EnsureUpdateReady = () =>
             {
                 if (_exiting || _desktop == null || _desktop.Windows.Any(w => w != win && w != _windows?.Window && w.IsVisible))

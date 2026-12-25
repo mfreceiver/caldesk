@@ -9,7 +9,22 @@ public partial class App
     private sealed record OccurrenceMove(OccurrenceItem Item, DateOnly Target);
 
     private void MoveWorkspaceEvent(OccurrenceItem item, DateOnly target) =>
-        _ = StartupLog.ObserveAsync(OpenQuickAddAsync(null, item.EventId, move: new(item, target)), "Moving event");
+        _ = StartupLog.ObserveAsync(MoveWorkspaceEventAsync(item, target), "Moving event");
+
+    private async Task MoveWorkspaceEventAsync(OccurrenceItem item, DateOnly target)
+    {
+        try
+        {
+            await OpenQuickAddAsync(null, item.EventId, move: new(item, target));
+        }
+        catch (Exception ex)
+        {
+            // Dragging an item must never fail silently or surface a raw exception.
+            ShowMessageWithReapply(ShowMessage, _windows?.VisibleWindow,
+                $"无法打开改期窗口：{ex.Message}\n请刷新后重试。", "移动事项",
+                () => _windows?.ReapplyWindowModes());
+        }
+    }
 
     internal static bool CanMoveEvent(CalendarEvent? evt, IEnumerable<CalendarInfo> calendars, OccurrenceItem item, out string reason)
     {

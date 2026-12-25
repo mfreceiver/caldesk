@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace CalDesk.Storage;
 
-internal sealed class CalendarRepository : ICalendarRepository
+internal sealed class CalendarRepository : ICalendarRepository, ICalendarCollectionManager
 {
     private readonly CalDeskDatabase _db;
 
@@ -148,6 +148,117 @@ internal sealed class CalendarRepository : ICalendarRepository
         cmd.Parameters.AddWithValue("@id", DbConvert.ToText(id));
         await cmd.ExecuteNonQueryAsync(ct);
     }
+
+    public async Task<CollectionSafetySummary?> GetCalendarSafetySummaryAsync(Guid calendarId, CancellationToken ct = default)
+    {
+        await using var lease = await _db.LeaseCommandAsync();
+        await using var cmd = lease.CreateCommand();
+        cmd.CommandText = """
+            SELECT c.is_read_only, c.is_missing_on_server,
+                   (SELECT COUNT(*) FROM events e
+                    WHERE e.calendar_id=c.id AND e.sync_status <> 'Conflict'
+                      AND (e.sync_status IN ('NewLocal','ModifiedLocal','DeletedLocal','Error')
+                           OR EXISTS (SELECT 1 FROM sync_operations o WHERE o.event_id=e.id))),
+                   (SELECT COUNT(*) FROM events e
+                    WHERE e.calendar_id=c.id AND e.sync_status='Conflict'),
+                   (SELECT COUNT(*) FROM events e
+                    WHERE e.calendar_id=c.id AND e.deleted_at IS NULL)
+            FROM calendars c
+            WHERE c.id=@id
+            """;
+        cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            return null;
+        return new CollectionSafetySummary(
+            PendingUploadCount: (int)reader.GetInt64(2),
+            ConflictCount: (int)reader.GetInt64(3),
+            CachedItemCount: (int)reader.GetInt64(4),
+            IsMissingOnServer: reader.GetInt32(1) != 0,
+            IsReadOnly: reader.GetInt32(0) != 0);
+    }
+
+    public async Task UpdateCalendarMetadataAsync(Guid calendarId, CollectionUpdateRequest request, CancellationToken ct = default)
+    {
+        if (request is null)
+            throw new CollectionOperationException("Collection update request is required.", CollectionOperationError.InvalidInput);
+        if (request.Description is not null)
+            throw new CollectionOperationException("Calendar descriptions are not stored locally; update them on the server instead.", CollectionOperationError.InvalidInput);
+        if (!request.HasChanges)
+            throw new CollectionOperationException("At least one collection property must be specified.", CollectionOperationError.InvalidInput);
+
+        var setDisplayName = request.DisplayName is not null;
+        var displayName = setDisplayName ? CollectionInput.NormalizeDisplayName(request.DisplayName) : null;
+        var setColor = request.ColorHex is not null;
+        var color = setColor
+            ? (request.ColorHex!.Length == 0 ? null : CollectionInput.NormalizeColorHex(request.ColorHex))
+            : null;
+
+        await using var lease = await _db.LeaseCommandAsync();
+        await using var cmd = lease.CreateCommand();
+        cmd.CommandText = """
+            UPDATE calendars
+            SET display_name = CASE WHEN @set_name = 1 THEN @display_name ELSE display_name END,
+                color = CASE WHEN @set_color = 1 THEN @color ELSE color END,
+                updated_at = @updated_at
+            WHERE id = @id
+            """;
+        cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+        cmd.Parameters.AddWithValue("@set_name", DbConvert.ToInt(setDisplayName));
+        cmd.Parameters.AddWithValue("@display_name", (object?)displayName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@set_color", DbConvert.ToInt(setColor));
+        cmd.Parameters.AddWithValue("@color", (object?)color ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@updated_at", DbConvert.ToTimestamp(DateTimeOffset.UtcNow));
+        if (await cmd.ExecuteNonQueryAsync(ct) == 0)
+            throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
+    }
+
+    public Task RemoveMissingCalendarAsync(Guid calendarId, bool allowDiscardPending = false, CancellationToken ct = default) =>
+        _db.RunInTransactionAsync(async () =>
+        {
+            var summary = await GetCalendarSafetySummaryAsync(calendarId, ct);
+            if (summary is null)
+                throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
+            if (!summary.IsMissingOnServer)
+                throw new CollectionOperationException("Refusing to remove a calendar that is still present on the server.", CollectionOperationError.SafetyBlocked);
+            if (summary.HasPendingChanges && !allowDiscardPending)
+                throw new CollectionOperationException(
+                    $"Calendar has {summary.PendingUploadCount} pending upload(s) and {summary.ConflictCount} conflict(s); confirm discarding local changes before removing it.",
+                    CollectionOperationError.SafetyBlocked);
+
+            await using var lease = await _db.LeaseCommandAsync();
+            await using (var cmd = lease.CreateCommand())
+            {
+                cmd.CommandText = """
+                    DELETE FROM sync_operations
+                    WHERE event_id IN (SELECT id FROM events WHERE calendar_id = @id)
+                    """;
+                cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var cmd = lease.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM events WHERE calendar_id = @id";
+                cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var cmd = lease.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM sync_state WHERE calendar_id = @id";
+                cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var cmd = lease.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM calendars WHERE id = @id";
+                cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                if (await cmd.ExecuteNonQueryAsync(ct) != 1)
+                    throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
+            }
+        }, ct);
 
     public async Task ClearAllSyncTokensAsync(CancellationToken ct = default)
     {

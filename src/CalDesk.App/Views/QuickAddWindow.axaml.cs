@@ -1,14 +1,18 @@
+using System.ComponentModel;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using CalDesk.App.ViewModels;
 using CalDesk.App.Windowing;
 
 namespace CalDesk.App.Views;
 
 /// <summary>The quick-add / edit dialog (design §7): a title-less card that cannot be resized, sized
-/// to its content. Enter saves (IsDefault), Esc and × cancel, unless a save is running.</summary>
+/// to its content. Enter saves (IsDefault), Ctrl+Enter saves from anywhere, Esc and × cancel,
+/// unless a save is running or a task draft would be discarded.</summary>
 public partial class QuickAddWindow : Window
 {
     public static readonly Avalonia.Data.Converters.FuncValueConverter<CalDesk.Core.Models.CalendarInfo, Avalonia.Media.IBrush> ListColor =
@@ -16,6 +20,7 @@ public partial class QuickAddWindow : Window
 
     private DateTime _lastStart = DateTime.Today;
     private DateTime _lastEnd = DateTime.Today;
+    private QuickAddViewModel? _vm;
 
     /// <summary>What a drag gesture asks for: the native move loop, unless a test substitutes a
     /// recorder (under the headless platform the move loop is a no-op).</summary>
@@ -26,6 +31,16 @@ public partial class QuickAddWindow : Window
     {
         InitializeComponent();
         MoveDragRequested = BeginMoveDrag;
+
+        // Light feedback when switching kinds, expanding more fields or surfacing an error.
+        FieldsPanel.Transitions = new Transitions
+        {
+            new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
+        };
+        ErrorBanner.Transitions = new Transitions
+        {
+            new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(140) },
+        };
 
         // Typing the fourth digit of the start time moves on to the end time (design D2). The end
         // box needs no counterpart: its Enter bubbles to the window's default Save button.
@@ -68,17 +83,81 @@ public partial class QuickAddWindow : Window
         };
         DataContextChanged += (_, _) =>
         {
-            if (DataContext is QuickAddViewModel vm)
+            if (_vm != null) _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _vm = DataContext as QuickAddViewModel;
+            if (_vm != null)
             {
-                _lastStart = vm.StartDate;
-                _lastEnd = vm.EndDate;
+                _vm.PropertyChanged += OnViewModelPropertyChanged;
+                _lastStart = _vm.StartDate;
+                _lastEnd = _vm.EndDate;
             }
         };
     }
 
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (DataContext is not QuickAddViewModel vm) return;
+        switch (e.PropertyName)
+        {
+            case nameof(QuickAddViewModel.IsTodo):
+                Flash(FieldsPanel);
+                break;
+            case nameof(QuickAddViewModel.HasAdvanced):
+                Flash(FieldsPanel);
+                break;
+            case nameof(QuickAddViewModel.Error) when vm.HasError:
+                ErrorBanner.Opacity = 0.25;
+                Dispatcher.UIThread.Post(() => ErrorBanner.Opacity = 1, DispatcherPriority.Background);
+                Dispatcher.UIThread.Post(() => FocusErrorField(vm), DispatcherPriority.Background);
+                break;
+        }
+    }
+
+    private static void Flash(Control target)
+    {
+        target.Opacity = 0.45;
+        Dispatcher.UIThread.Post(() => target.Opacity = 1, DispatcherPriority.Background);
+    }
+
+    private void FocusErrorField(QuickAddViewModel vm)
+    {
+        if (vm.IsTodo)
+        {
+            if (string.IsNullOrWhiteSpace(vm.Title))
+            {
+                TitleBox.Focus();
+                TitleBox.SelectAll();
+            }
+            else if (vm.SelectedTodoList is null && TodoListCombo.IsEffectivelyVisible)
+                TodoListCombo.Focus();
+            else
+                TitleBox.Focus();
+            return;
+        }
+
+        if (vm.StartTimeInvalid && StartTimeBox.IsEffectivelyVisible) { StartTimeBox.Focus(); return; }
+        if (vm.EndTimeInvalid)
+        {
+            if (EndTimeBox.IsEffectivelyVisible) EndTimeBox.Focus();
+            else EndPicker.Focus();
+            return;
+        }
+        if (vm.RangeInvalid) { EndPicker.Focus(); return; }
+        if (vm.SelectedCalendar is null && CalendarCombo.IsEffectivelyVisible) { CalendarCombo.Focus(); return; }
+        if (string.IsNullOrWhiteSpace(vm.Title)) TitleBox.Focus();
+    }
+
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || DataContext is not QuickAddViewModel { IsTodo: true } vm || string.IsNullOrWhiteSpace(vm.Title))
+        if (DataContext is not QuickAddViewModel vm) return;
+        if (e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            e.Handled = true;
+            if (vm.SaveCommand.CanExecute(null)) vm.SaveCommand.Execute(null);
+            else vm.ReportCannotSave();
+            return;
+        }
+        if (e.Key != Key.Escape || !vm.IsTodo || string.IsNullOrWhiteSpace(vm.Title))
             return;
         if (TodoPicker.IsDropDownOpen)
         {

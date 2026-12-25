@@ -41,16 +41,19 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private bool _todoUnconfirmed;
     internal bool TodoSaved { get; private set; }
     private CancellationToken _todoCancellation;
+    private bool _syncingDates;
+    private bool _todoDateCleared;
     [ObservableProperty] private bool _discoveringTodos;
     [ObservableProperty] private bool _canRetryTodos;
     [ObservableProperty] private string _listPlaceholder = "请选择清单";
     private bool _todoTargetInvalid;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced))]
+    [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced), nameof(CalendarEmpty))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     private bool _isTodo;
     public bool IsEvent => !IsTodo;
     public bool HasEventAdvanced => IsEvent && HasAdvanced;
+    public bool CalendarEmpty => IsEvent && AvailableCalendars.Count == 0;
     [ObservableProperty] private DateTime? _todoDue;
     [ObservableProperty] private IReadOnlyList<CalendarInfo> _todoLists = [];
     [ObservableProperty]
@@ -63,8 +66,14 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         _todoSession = session;
         _todoCancellation = ct;
-        TodoDue = due?.ToDateTime(TimeOnly.MinValue);
-        IsTodo = startAsTodo;
+        _isInitializing = true;
+        try
+        {
+            TodoDue = due?.ToDateTime(TimeOnly.MinValue);
+            _todoDateCleared = startAsTodo && due is null;
+            IsTodo = startAsTodo;
+        }
+        finally { _isInitializing = false; }
         await LoadTodosAsync(false);
     }
 
@@ -95,8 +104,8 @@ public sealed partial class QuickAddViewModel : ObservableObject
             SelectedTodoList = target;
             TodoNeedsSettings = lists == null;
             CanRetryTodos = lists != null && TodoLists.Count == 0;
-            TodoHint = lists == null ? "请右键托盘图标，在设置中添加账户" :
-                CanRetryTodos ? "未找到可写清单，请检查连接和清单权限。" :
+            TodoHint = lists == null ? "暂无可用账户或清单。请右键托盘图标，打开「设置」添加账户并检查清单权限。" :
+                CanRetryTodos ? "未找到可写待办清单，请检查连接和清单权限后重试。" :
                 target == null && (_todoTargetInvalid || TodoPreferenceService.ForAccount(_settings, lists[0].AccountId).DefaultList != null)
                     ? "原清单不可用，请重新选择。" : null;
         }
@@ -124,7 +133,52 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     [RelayCommand] private void TodoToday() => TodoDue = DateTime.Today;
     [RelayCommand] private void TodoTomorrow() => TodoDue = DateTime.Today.AddDays(1);
+    [RelayCommand] private void TodoNextMonday() => TodoDue = NextMonday(DateTime.Today);
     [RelayCommand] private void TodoNoDate() => TodoDue = null;
+
+    [RelayCommand] private void EventToday() => SetEventStartDate(DateTime.Today);
+    [RelayCommand] private void EventTomorrow() => SetEventStartDate(DateTime.Today.AddDays(1));
+    [RelayCommand] private void EventNextMonday() => SetEventStartDate(NextMonday(DateTime.Today));
+
+    /// <summary>Next Monday strictly after <paramref name="today"/> (the Monday convention used by both kinds).</summary>
+    internal static DateTime NextMonday(DateTime today)
+    {
+        var days = ((int)DayOfWeek.Monday - (int)today.DayOfWeek + 7) % 7;
+        if (days == 0) days = 7;
+        return today.Date.AddDays(days);
+    }
+
+    private void SetEventStartDate(DateTime date)
+    {
+        if (IsTodo) return;
+        ClearValidation();
+        var span = Math.Max(0, (EndDate.Date - StartDate.Date).Days);
+        var keepEnd = _endUserEdited || span > 0 || IsAllDay;
+        StartDate = date.Date;
+        if (keepEnd)
+        {
+            _suppressEndUserTracking = true;
+            EndDate = date.Date.AddDays(span);
+            _suppressEndUserTracking = false;
+        }
+        if (span > 0) _endUserEdited = true;
+    }
+
+    [RelayCommand]
+    private void SetDuration(string? minutes)
+    {
+        if (IsTodo || !int.TryParse(minutes, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)) return;
+        if (IsAllDay || StartTime is null) return;
+        var duration = Math.Clamp(value, 5, 1440);
+        var start = StartDate.Date.Add(StartTime.Value.ToTimeSpan());
+        var end = start.AddMinutes(duration);
+        ClearValidation();
+        _suppressEndUserTracking = true;
+        EndDate = end.Date;
+        EndTime = TimeOnly.FromDateTime(end);
+        _suppressEndUserTracking = false;
+        _endUserEdited = true;
+    }
 
     /// <summary>Once the user edits end date/time, stop auto-deriving end from start.</summary>
     private bool _endUserEdited;
@@ -142,7 +196,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     public event Action? RequestClose;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CalendarHint))]
+    [NotifyPropertyChangedFor(nameof(CalendarHint), nameof(CalendarEmpty))]
     private IReadOnlyList<CalendarInfo> _availableCalendars = [];
 
     private static readonly RecurrencePick[] CreateRepeatOptions =
@@ -159,6 +213,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     private string _title = string.Empty;
+    [ObservableProperty] private string _notes = string.Empty;
 
     [ObservableProperty] private DateTime _startDate = DateTime.Today;
 
@@ -236,6 +291,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         _editing = null;
         IsEditing = false;
         _endUserEdited = false;
+        _todoDateCleared = false;
         _isInitializing = true;
         ClearValidation();
 
@@ -259,6 +315,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
             IsAllDay = false;
             Location = string.Empty;
             Title = string.Empty;
+            Notes = string.Empty;
             Repeat = RecurrencePick.None;
             HasAdvanced = false;
         }
@@ -270,6 +327,28 @@ public sealed partial class QuickAddViewModel : ObservableObject
         ApplyDefaultEndFromStart();
     }
 
+    /// <summary>Prefills a new event from a task snapshot while keeping the original task intact.</summary>
+    public void InitializeForEventFromTodo(TodoEventDraft draft)
+    {
+        var date = draft.Due ?? DateOnly.FromDateTime(DateTime.Today);
+        InitializeForCreate(date, null);
+        _isInitializing = true;
+        try
+        {
+            IsTodo = false;
+            Title = draft.Title;
+            Notes = draft.Notes;
+            if (draft.Due is not null)
+            {
+                StartDate = draft.Due.Value.ToDateTime(TimeOnly.MinValue);
+                EndDate = StartDate;
+                IsAllDay = true;
+            }
+        }
+        finally { _isInitializing = false; }
+        _endUserEdited = false;
+    }
+
     public void InitializeForEdit(CalendarEvent evt)
     {
         _moveStillCurrent = null;
@@ -277,6 +356,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         _editingCalendar = _calendars.FirstOrDefault(c => c.Id == evt.CalendarId);
         IsEditing = true;
         _endUserEdited = true; // never clobber an existing event's end via start auto-inference
+        _todoDateCleared = false;
         _isInitializing = true;
         ClearValidation();
 
@@ -286,6 +366,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
             var startLocal = TimeZoneInfo.ConvertTime(evt.StartUtc, tz);
             var endLocal = TimeZoneInfo.ConvertTime(evt.EndUtc, tz);
             Title = evt.Summary;
+            Notes = evt.Description ?? string.Empty;
             IsAllDay = evt.IsAllDay;
 
             StartDate = startLocal.Date;
@@ -361,10 +442,65 @@ public sealed partial class QuickAddViewModel : ObservableObject
         }
 
         ClearValidation();
+        if (!_syncingDates)
+        {
+            _todoDateCleared = false;
+            _syncingDates = true;
+            try { TodoDue = value.Date; }
+            finally { _syncingDates = false; }
+        }
         if (!_endUserEdited)
         {
             ApplyDefaultEndFromStart();
         }
+    }
+
+    partial void OnTodoDueChanged(DateTime? value)
+    {
+        if (_isInitializing || _syncingDates) return;
+        _todoDateCleared = value is null;
+        ClearValidation();
+        if (value is not { } due) return;
+        var span = Math.Max(0, (EndDate.Date - StartDate.Date).Days);
+        _syncingDates = true;
+        try
+        {
+            StartDate = due.Date;
+            if (_endUserEdited || span > 0)
+            {
+                _suppressEndUserTracking = true;
+                EndDate = due.Date.AddDays(span);
+                _suppressEndUserTracking = false;
+            }
+        }
+        finally { _syncingDates = false; }
+    }
+
+    partial void OnIsTodoChanged(bool value)
+    {
+        ClearValidation();
+        if (_isInitializing) return;
+        _syncingDates = true;
+        try
+        {
+            if (value)
+            {
+                // A new event has a start date even when no task due date was chosen yet.
+                if (TodoDue is null && !_todoDateCleared) TodoDue = StartDate.Date;
+            }
+            else if (TodoDue is { } due && StartDate.Date != due.Date)
+            {
+                var span = Math.Max(0, (EndDate.Date - StartDate.Date).Days);
+                StartDate = due.Date;
+                if (_endUserEdited || span > 0)
+                {
+                    _suppressEndUserTracking = true;
+                    EndDate = due.Date.AddDays(span);
+                    _suppressEndUserTracking = false;
+                }
+            }
+        }
+        finally { _syncingDates = false; }
     }
 
     partial void OnStartTimeChanged(TimeOnly? value)
@@ -481,7 +617,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         ClearValidation();
 
-        if (!CanSave) return;
+        if (!CanSave) { ReportCannotSave(); return; }
         if (IsTodo)
         {
             if (_todoSession == null || SelectedTodoList is not { } destination) return;
@@ -629,7 +765,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
             RemoteHref = _editing?.RemoteHref,
             ETag = _editing?.ETag,
             ICalendarData = _editing?.ICalendarData ?? string.Empty,
-            Description = _editing?.Description,
+            Description = string.IsNullOrWhiteSpace(Notes) ? null : Notes,
             RecurrenceId = _editing?.RecurrenceId,
             SyncStatus = _editing?.SyncStatus ?? SyncStatus.NewLocal,
             CreatedAt = _editing?.CreatedAt ?? DateTimeOffset.UtcNow,
@@ -710,6 +846,26 @@ public sealed partial class QuickAddViewModel : ObservableObject
         StartTimeInvalid = false;
         EndTimeInvalid = false;
         RangeInvalid = false;
+    }
+
+    /// <summary>Explains why the dialog cannot be saved right now instead of failing silently.</summary>
+    public void ReportCannotSave()
+    {
+        ClearValidation();
+        if (IsBusy) return;
+        if (string.IsNullOrWhiteSpace(Title)) { SetValidation("请输入标题"); return; }
+        if (IsTodo)
+        {
+            if (TodoSaved) { SetValidation("待办已保存"); return; }
+            if (_todoUnconfirmed) { SetValidation("上次保存结果未确认，请检查连接后重试。"); return; }
+            if (DiscoveringTodos) { SetValidation("正在加载待办清单，请稍候"); return; }
+            if (SelectedTodoList is null) { SetValidation(TodoHint ?? "请选择待办清单"); return; }
+            if (!IsWritable(SelectedTodoList)) { SetValidation("请选择可写待办清单"); return; }
+            return;
+        }
+        if (SelectedCalendar is null) { SetValidation(CalendarHint ?? "请选择日历"); return; }
+        if (!IsWritable(SelectedCalendar)) { SetValidation("请选择可写日历"); return; }
+        SetValidation("当前无法保存，请检查输入");
     }
 
     private void SetValidation(

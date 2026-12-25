@@ -6,7 +6,7 @@
         xmlns:core="using:CalDesk.Core.Models"
         xmlns:controls="using:CalDesk.App.Controls"
         x:DataType="vm:QuickAddViewModel"
-        Title="{Binding WindowTitle}" Width="420" SizeToContent="Height"
+        Title="{Binding WindowTitle}" Width="440" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" CanResize="False" ShowInTaskbar="False"
         Background="{DynamicResource SurfaceBrush}"
         FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" Foreground="{DynamicResource ForegroundBrush}">
@@ -18,6 +18,11 @@
         </Style>
         <Style Selector="ComboBox">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.chip">
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
         </Style>
         <Style Selector="TextBox.invalid">
             <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
@@ -53,7 +58,7 @@
                  slim scrollbar takes its own column only while the body scrolls. -->
             <ScrollViewer Grid.Row="1" Name="BodyScrollViewer" Theme="{StaticResource SlimScrollViewer}" Padding="0"
                           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                <Grid Name="FieldsPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
 
                     <Border Grid.Row="0" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="1"
                             Margin="0,0,0,16" IsVisible="{Binding !IsEditing}">
@@ -62,6 +67,7 @@
                             <RadioButton Theme="{StaticResource CardChoice}" Content="待办" GroupName="Kind" IsChecked="{Binding IsTodo, Mode=OneWay}" Click="OnTodoKind" />
                         </UniformGrid>
                     </Border>
+
                     <!-- 标题 -->
                     <Grid Grid.Row="1" Margin="0,0,0,12" ColumnDefinitions="64,*">
                         <TextBlock Text="标题" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
@@ -69,7 +75,8 @@
                                  PlaceholderText="输入标题" Text="{Binding Title}" />
                     </Grid>
 
-                    <Grid Grid.Row="2" IsVisible="{Binding IsTodo}" ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                    <!-- 待办字段 -->
+                    <Grid Grid.Row="2" IsVisible="{Binding IsTodo}" ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,0,0,12">
                         <TextBlock Text="清单" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <ComboBox Grid.Column="1" Name="TodoListCombo" Theme="{StaticResource CardComboBox}"
                                   PlaceholderText="{Binding ListPlaceholder}" ItemsSource="{Binding TodoLists}"
@@ -94,14 +101,16 @@
                         <TextBlock Grid.Row="2" Text="截止" Margin="0,12,0,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <CalendarDatePicker Grid.Row="2" Grid.Column="1" Margin="0,12,0,0" Name="TodoPicker" Theme="{StaticResource CardDatePicker}"
                                             PlaceholderText="无日期" SelectedDate="{Binding TodoDue, Mode=TwoWay}" AutomationProperties.Name="截止日期" />
-                        <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,4,0,0" Spacing="4">
-                            <Button Content="今天" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTodayCommand}" />
-                            <Button Content="明天" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTomorrowCommand}" />
-                            <Button Content="无日期" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNoDateCommand}" />
-                        </StackPanel>
+                        <WrapPanel Grid.Row="3" Grid.Column="1" Margin="0,6,0,0">
+                            <Button Content="今天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTodayCommand}" Margin="0,0,4,4" />
+                            <Button Content="明天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTomorrowCommand}" Margin="0,0,4,4" />
+                            <Button Content="下周一" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNextMondayCommand}" Margin="0,0,4,4" />
+                            <Button Content="无日期" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNoDateCommand}" Margin="0,0,4,4" />
+                        </WrapPanel>
                     </Grid>
+
                     <!-- 开始：日期始终可见；时间仅非全天 -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="2" Margin="0,0,0,12" ColumnDefinitions="64,*,Auto">
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="3" Margin="0,0,0,12" ColumnDefinitions="64,*,Auto">
                         <TextBlock Text="{Binding StartLabel}" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <CalendarDatePicker Name="StartPicker" Grid.Column="1" Theme="{StaticResource CardDatePicker}"
                                             AutomationProperties.Name="开始日期" SelectedDate="{Binding StartDate, Mode=TwoWay}"
@@ -113,7 +122,7 @@
                     </Grid>
 
                     <!-- 结束：日期始终可见（全天可编辑 EndDate）；时间仅非全天 -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="3" Margin="0,0,0,12" ColumnDefinitions="64,*,Auto">
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="4" Margin="0,0,0,12" ColumnDefinitions="64,*,Auto">
                         <TextBlock Text="{Binding EndLabel}" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <CalendarDatePicker Name="EndPicker" Grid.Column="1" Theme="{StaticResource CardDatePicker}"
                                             AutomationProperties.Name="结束日期" SelectedDate="{Binding EndDate, Mode=TwoWay}"
@@ -124,48 +133,77 @@
                                           Theme="{StaticResource CardTimeBox}" Classes.invalid="{Binding EndTimeInvalid}" Classes.rangeinvalid="{Binding RangeInvalid}" />
                     </Grid>
 
+                    <!-- 快捷日期与时长 -->
+                    <StackPanel IsVisible="{Binding IsEvent}" Grid.Row="5" Margin="64,0,0,12" Spacing="4">
+                        <WrapPanel>
+                            <Button Content="今天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTodayCommand}" Margin="0,0,4,4" />
+                            <Button Content="明天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTomorrowCommand}" Margin="0,0,4,4" />
+                            <Button Content="下周一" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventNextMondayCommand}" Margin="0,0,4,4" />
+                        </WrapPanel>
+                        <WrapPanel IsVisible="{Binding HasTime}">
+                            <TextBlock Text="时长" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,6,4" />
+                            <Button Content="30m" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="30" Margin="0,0,4,4" />
+                            <Button Content="1h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="60" Margin="0,0,4,4" />
+                            <Button Content="2h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="120" Margin="0,0,4,4" />
+                        </WrapPanel>
+                    </StackPanel>
+
                     <!-- 地点（始终可见，在日历之上） -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="4" Margin="0,0,0,12" ColumnDefinitions="64,*">
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="6" Margin="0,0,0,12" ColumnDefinitions="64,*">
                         <TextBlock Text="地点" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <TextBox Grid.Column="1" Theme="{StaticResource CardTextBox}" AutomationProperties.Name="地点" Text="{Binding Location}" />
                     </Grid>
 
-                    <!-- 日历 -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="5" Margin="0,0,0,12" ColumnDefinitions="64,*">
+                    <!-- 日历（带颜色圆点，与待办清单保持一致的视觉语言） -->
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="7" Margin="0,0,0,12" ColumnDefinitions="64,*">
                         <TextBlock Text="日历" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <StackPanel Grid.Column="1">
-                            <ComboBox ItemsSource="{Binding AvailableCalendars}" AutomationProperties.Name="日历"
+                            <ComboBox Name="CalendarCombo" ItemsSource="{Binding AvailableCalendars}" AutomationProperties.Name="日历"
                                       Theme="{StaticResource CardComboBox}" SelectedItem="{Binding SelectedCalendar}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="core:CalendarInfo">
-                                        <TextBlock Text="{Binding DisplayName}" />
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <Border Width="10" Height="10" CornerRadius="5" Margin="0,0,8,0"
+                                                    Background="{Binding Converter={x:Static views:QuickAddWindow.ListColor}}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <TextBlock Text="{Binding CalendarHint}" TextWrapping="Wrap" Margin="0,3,0,0"
+                            <TextBlock Text="{Binding CalendarHint}" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="{DynamicResource FontSmall}"
                                        Foreground="{DynamicResource MutedForegroundBrush}"
                                        IsVisible="{Binding CalendarHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </StackPanel>
                     </Grid>
 
                     <!-- 提醒 -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="6" Margin="0,0,0,12" ColumnDefinitions="64,*">
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="8" Margin="0,0,0,12" ColumnDefinitions="64,*">
                         <TextBlock Text="提醒" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
-                        <StackPanel Grid.Column="1">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBox Theme="{StaticResource CardTextBox}" AutomationProperties.Name="提前提醒分钟数" Text="{Binding ReminderText}" />
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
-                                    <Button Content="无提醒" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" />
-                                    <Button Content="开始时" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="0" />
-                                </StackPanel>
-                            </Grid>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBox Theme="{StaticResource CardTextBox}" AutomationProperties.Name="提前提醒分钟数" Text="{Binding ReminderText}"
+                                     PlaceholderText="留空为无提醒" />
+                            <WrapPanel>
+                                <Button Content="无提醒" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" Margin="0,0,4,4" />
+                                <Button Content="开始时" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="0" Margin="0,0,4,4" />
+                                <Button Content="15m" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="15" Margin="0,0,4,4" />
+                                <Button Content="1h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="60" Margin="0,0,4,4" />
+                            </WrapPanel>
                             <TextBlock Text="提前分钟数，负数为开始后，留空为无提醒" TextWrapping="Wrap"
                                        FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" />
                         </StackPanel>
                     </Grid>
 
+                    <!-- 备注 -->
+                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="9" Margin="0,0,0,12" ColumnDefinitions="64,*">
+                        <TextBlock Text="备注" VerticalAlignment="Top" Margin="0,4,0,0" Foreground="{DynamicResource MutedForegroundBrush}" />
+                        <TextBox Name="NotesBox" Grid.Column="1" Theme="{StaticResource CardTextBox}" AutomationProperties.Name="备注"
+                                 PlaceholderText="添加备注、议程或相关链接" AcceptsReturn="True" TextWrapping="Wrap"
+                                 MinHeight="56" Text="{Binding Notes, Mode=TwoWay}" />
+                    </Grid>
+
                     <!-- 重复（更多选项内）。CQ-001: the label template gives Custom its "keep as-is" display text. -->
-                    <Grid Grid.Row="7" Margin="0,0,0,12" ColumnDefinitions="64,*" IsVisible="{Binding HasEventAdvanced}">
+                    <Grid Grid.Row="10" Margin="0,0,0,12" ColumnDefinitions="64,*" IsVisible="{Binding HasEventAdvanced}">
                         <TextBlock Text="重复" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <ComboBox Grid.Column="1" Theme="{StaticResource CardComboBox}" ItemsSource="{Binding RepeatOptions}"
                                   AutomationProperties.Name="重复" SelectedItem="{Binding Repeat}">
@@ -177,15 +215,19 @@
                         </ComboBox>
                     </Grid>
 
-                    <Button IsVisible="{Binding IsEvent}" Grid.Row="8" Content="{Binding AdvancedLabel}" Theme="{StaticResource CardGhostButton}"
+                    <Button IsVisible="{Binding IsEvent}" Grid.Row="11" Content="{Binding AdvancedLabel}" Theme="{StaticResource CardGhostButton}"
                             Command="{Binding MoreCommand}" Foreground="{DynamicResource AccentTextBrush}"
                             HorizontalAlignment="Left" Margin="64,0,0,8" />
                 </Grid>
             </ScrollViewer>
 
             <!-- 校验错误（非空时显示）。滚动区之外、按钮之上：窗口再矮也看得见。 -->
-            <TextBlock Grid.Row="2" Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
-                       FontSize="{DynamicResource FontSmall}" TextWrapping="Wrap" Margin="0,8,0,8" IsVisible="{Binding HasError}" />
+            <Border Grid.Row="2" Name="ErrorBanner" IsVisible="{Binding HasError}" Margin="0,8,0,0" Padding="10,8"
+                    CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource DangerBrush}"
+                    Background="{DynamicResource HeaderBrush}">
+                <TextBlock Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource DangerBrush}"
+                           FontSize="{DynamicResource FontSmall}" TextWrapping="Wrap" />
+            </Border>
 
             <!-- 底部：全天（左下）+ 删除 | 取消 / 保存 -->
             <Grid Grid.Row="3" Margin="0,16,0,0" ColumnDefinitions="*,Auto">
@@ -197,7 +239,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Button Content="取消" Theme="{StaticResource CardButton}" Command="{Binding CancelCommand}" IsCancel="True" />
                     <Button Content="保存" Theme="{StaticResource CardPrimaryButton}" Command="{Binding SaveCommand}"
-                            IsDefault="True" />
+                            IsDefault="True" ToolTip.Tip="Ctrl+Enter 保存" />
                 </StackPanel>
             </Grid>
         </Grid>

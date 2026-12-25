@@ -111,4 +111,18 @@ public sealed class TodoPreferences
     public string? DefaultList { get; set; }
     public bool ShowOnCalendar { get; set; } = true;
     public List<string>? VisibleLists { get; set; }
+
+    /// <summary>Local colour overrides keyed by list remote URL. Absent/null entries mean
+    /// "use the colour reported by the server". Added after VisibleLists so older settings.json
+    /// files deserialize unchanged with all new collections empty/null.</summary>
+    public Dictionary<string, string>? ListColors { get; set; }
+
+    /// <summary>Explicit local display order (remote URLs); unknown lists follow in their
+    /// server order. Null keeps the server/URL order for backwards compatibility.</summary>
+    public List<string>? ListOrder { get; set; }
+
+    /// <summary>Lists the user explicitly removed from this device (typically after the list
+    /// disappeared from the server). Hidden from the workspace and settings until a backend
+    /// integration clears the local cache row.</summary>
+    public List<string>? RemovedLists { get; set; }
 }

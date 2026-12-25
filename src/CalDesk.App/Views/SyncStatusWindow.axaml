@@ -6,28 +6,38 @@
         Title="同步状态与冲突" Width="560" Height="400" MinWidth="475" MinHeight="280"
         Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource ForegroundBrush}"
         FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" ShowInTaskbar="False">
-    <DockPanel Margin="16">
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="重试上传" Command="{Binding RetryCommand}" Theme="{StaticResource CardButton}" Margin="0,0,8,0" />
+    <DockPanel Margin="18">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="重试上传" Command="{Binding RetryCommand}" Theme="{StaticResource CardButton}" Padding="14,6" Margin="0,0,8,0" />
             <!-- IsCancel only wires the Escape key (Avalonia 12); the click needs its own handler. -->
-            <Button Content="关闭" IsCancel="True" Click="OnClose" Theme="{StaticResource CardButton}" />
+            <Button Content="关闭" IsCancel="True" Click="OnClose" Theme="{StaticResource CardButton}" Padding="16,6" />
         </StackPanel>
         <ScrollViewer Theme="{StaticResource SlimScrollViewer}" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="{Binding StatusDetail}" TextWrapping="Wrap" Margin="0,0,0,12" />
+                <Border Theme="{StaticResource SurfaceCard}" Padding="12,10" Margin="0,0,0,12">
+                    <TextBlock Text="{Binding StatusDetail}" TextWrapping="Wrap" LineHeight="20" />
+                </Border>
                 <ItemsControl ItemsSource="{Binding Conflicts}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="services:SyncConflictItem">
-                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                            <Border Theme="{StaticResource SurfaceCard}" Padding="12,10" Margin="0,0,0,8">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource MutedForegroundBrush}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,8,0" />
+                                        <Border Grid.Column="1" Theme="{StaticResource PillBadge}" Classes="warning" VerticalAlignment="Top">
+                                            <TextBlock Text="冲突" FontSize="{DynamicResource FontSmall}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock TextWrapping="Wrap" Margin="0,3,0,0" FontSize="{DynamicResource FontSmall}"
+                                               Foreground="{DynamicResource MutedForegroundBrush}">
                                         <Run Text="{Binding CalendarName}" /><Run Text=" · " /><Run Text="{Binding TimeLabel}" />
                                     </TextBlock>
                                     <!-- A draft deleted here that the server changed afterwards has its own wording. -->
                                     <TextBlock Text="本机已删除此事项，但服务器上的版本在此之后被修改过。"
-                                               TextWrapping="Wrap" Margin="0,4,0,0" IsVisible="{Binding IsDeletedLocally}" />
-                                    <WrapPanel Margin="0,8,0,0">
+                                               TextWrapping="Wrap" Margin="0,6,0,0" FontSize="{DynamicResource FontSmall}"
+                                               Foreground="{DynamicResource DangerBrush}"
+                                               IsVisible="{Binding IsDeletedLocally}" />
+                                    <WrapPanel Margin="0,10,0,0">
                                         <Button Content="用本地版本覆盖服务器" Margin="0,0,8,4" Theme="{StaticResource CardButton}"
                                                 IsVisible="{Binding !IsDeletedLocally}"
                                                 Command="{Binding $parent[Window].((services:SyncRunner)DataContext).UseLocalCommand}"

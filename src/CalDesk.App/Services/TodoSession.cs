@@ -124,6 +124,38 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
         return (await LoadAsync(list, ct)).FirstOrDefault(row => row.Href == identity.Href && row.Uid == identity.Uid);
     }
 
+    /// <summary>Local safety counters for a cached task list (pending uploads, conflicts, cached tasks).</summary>
+    public async Task<CollectionSafetySummary?> GetListSafetySummaryAsync(CalendarInfo list, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        if (_store is not ITodoListManager manager) throw new InvalidOperationException("本任务会话未连接本地清单仓储。");
+        var account = _account != null ? await _account(ct) : null;
+        if (account == null || account.Id != list.AccountId) throw new InvalidOperationException();
+        return await manager.GetListSafetySummaryAsync(account.Id, list.RemoteUrl, ct);
+    }
+
+    /// <summary>Updates the cached list's local display name (and only that local field).</summary>
+    public async Task UpdateListMetadataAsync(CalendarInfo list, CollectionUpdateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        if (_store is not ITodoListManager manager) throw new InvalidOperationException("本任务会话未连接本地清单仓储。");
+        var account = _account != null ? await _account(ct) : null;
+        if (account == null || account.Id != list.AccountId) throw new InvalidOperationException();
+        await manager.UpdateListMetadataAsync(account.Id, list.RemoteUrl, request, ct);
+        _changed?.Invoke();
+    }
+
+    /// <summary>Removes a list marked missing on the server with its cached tasks and pending work.</summary>
+    public async Task RemoveMissingListAsync(CalendarInfo list, bool allowDiscardPending = false, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        if (_store is not ITodoListManager manager) throw new InvalidOperationException("本任务会话未连接本地清单仓储。");
+        var account = _account != null ? await _account(ct) : null;
+        if (account == null || account.Id != list.AccountId) throw new InvalidOperationException();
+        await manager.RemoveMissingListAsync(account.Id, list.RemoteUrl, allowDiscardPending, ct);
+        _changed?.Invoke();
+    }
+
     public async Task CreateAsync(CalendarInfo list, string title, DateOnly? due, CancellationToken ct)
     {
         if (_store == null) { await Client.CreateTodoAsync(list, title, due, ct); return; }
