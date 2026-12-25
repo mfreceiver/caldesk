@@ -521,6 +521,7 @@
                                                                  Text="{Binding EditName}" AutomationProperties.Name="日历名称" />
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
                                                             <Button Content="保存名称" Theme="{StaticResource CardButton}" Padding="10,3"
+                                                                    IsEnabled="{Binding CanEditRemote}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CommitRenameCalendarCommand}"
                                                                     CommandParameter="{Binding}" />
                                                             <Button Content="取消" Theme="{StaticResource CardButton}" Padding="10,3"
@@ -680,6 +681,7 @@
                                                                  Text="{Binding EditName}" AutomationProperties.Name="待办清单名称" />
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
                                                             <Button Content="保存名称" Theme="{StaticResource CardButton}" Padding="10,3"
+                                                                    IsEnabled="{Binding CanEditRemote}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CommitRenameTodoListCommand}"
                                                                     CommandParameter="{Binding}" />
                                                             <Button Content="取消" Theme="{StaticResource CardButton}" Padding="10,3"

@@ -59,6 +59,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Dictionary<Guid, CalendarRow> _removedCalendarRows = [];
     private readonly HashSet<string> _removedUrls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _removedTodoUrls = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, string?> _pendingCalendarColorSync = [];
+    private string? _inlineEditExitNotice;
     private Guid? _todoAccountId;
     private string? _originalTodoDefault;
     private IReadOnlyList<string> _initialTodoOrder = [];
@@ -320,6 +322,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             Add(row.DisplayName);
             Add(row.IsSelected ? "1" : "0");
             Add(row.Color);
+            Add(row.IsEditing ? "1" : "0");
+            if (row.IsEditing) Add(row.EditName);
         }
         foreach (var row in TodoListRows)
         {
@@ -328,6 +332,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             Add(row.Name);
             Add(row.IsVisible ? "1" : "0");
             Add(row.Color);
+            Add(row.IsEditing ? "1" : "0");
+            if (row.IsEditing) Add(row.EditName);
         }
         foreach (var url in _removedTodoUrls.OrderBy(x => x, StringComparer.Ordinal))
         {
@@ -414,7 +420,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void OnCalendarRowChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is not (nameof(CalendarRow.IsSelected) or nameof(CalendarRow.Color))) return;
+        if (e.PropertyName is not (nameof(CalendarRow.IsSelected) or nameof(CalendarRow.Color)
+            or nameof(CalendarRow.IsEditing) or nameof(CalendarRow.EditName))) return;
+        if (e.PropertyName == nameof(CalendarRow.Color) && sender is CalendarRow colorRow)
+        {
+            if (StringEquals(colorRow.Color, colorRow.Source.Color))
+                _pendingCalendarColorSync.Remove(colorRow.Id);
+            else
+                _pendingCalendarColorSync[colorRow.Id] = colorRow.Color;
+        }
         NotifyCollectionSummaries();
         UpdateDirty();
     }
@@ -438,7 +452,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void OnTodoRowChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is not (nameof(TodoListRow.IsVisible) or nameof(TodoListRow.Color) or nameof(TodoListRow.Name))) return;
+        if (e.PropertyName is not (nameof(TodoListRow.IsVisible) or nameof(TodoListRow.Color)
+            or nameof(TodoListRow.Name) or nameof(TodoListRow.IsEditing) or nameof(TodoListRow.EditName))) return;
         NotifyCollectionSummaries();
         UpdateDirty();
     }
@@ -752,13 +767,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (CollectionHooks is null) return null;
         var failures = new List<string>();
-        foreach (var row in CalendarRows)
+        foreach (var (id, targetColor) in _pendingCalendarColorSync.ToList())
         {
-            if (!row.HasColorChange || row.IsReadOnly || row.IsMissingOnServer) continue;
+            var row = CalendarRows.FirstOrDefault(r => r.Id == id);
+            if (row is null || row.IsReadOnly || row.IsMissingOnServer) continue;
             try
             {
-                await CollectionHooks.SetCalendarColorAsync(row.Id, row.Color);
-                row.MarkColorSynced();
+                await CollectionHooks.SetCalendarColorAsync(id, targetColor);
+                _pendingCalendarColorSync.Remove(id);
+                if (StringEquals(row.Color, targetColor))
+                    row.MarkColorSynced();
             }
             catch (Exception ex)
             {
@@ -810,7 +828,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         string password,
         Guid? replacedId)
     {
-        var notices = await ProcessStagedCalendarRemovalsAsync();
+        var onlineUrlKeys = discovered is null
+            ? null
+            : discovered.Select(c => CalendarDiscovery.CalendarUrlKey(c.RemoteUrl))
+                .ToHashSet(StringComparer.Ordinal);
+        var notices = await ProcessStagedCalendarRemovalsAsync(onlineUrlKeys);
         await _store.RunInTransactionAsync(async () =>
         {
             if (replacedId is { } oldId)
@@ -844,7 +866,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>Re-validates every staged calendar removal against live storage before touching data.
     /// A calendar that reappeared on the server is never removed; pending changes require a fresh,
     /// count-specific confirmation and use the guarded missing-calendar path.</summary>
-    private async Task<IReadOnlyList<string>> ProcessStagedCalendarRemovalsAsync()
+    private async Task<IReadOnlyList<string>> ProcessStagedCalendarRemovalsAsync(IReadOnlySet<string>? onlineUrlKeys = null)
     {
         var notices = new List<string>();
         if (_removedCalendars.Count == 0) return notices;
@@ -859,6 +881,20 @@ public sealed partial class SettingsViewModel : ObservableObject
             var name = _removedCalendarRows.TryGetValue(id, out var stagedRow)
                 ? stagedRow.DisplayName
                 : stored.TryGetValue(id, out var stagedInfo) ? stagedInfo.DisplayName : "日历";
+            var removedUrl = stored.TryGetValue(id, out var storedInfo)
+                ? storedInfo.RemoteUrl
+                : stagedRow?.RemoteUrl;
+            if (onlineUrlKeys is not null && removedUrl is not null
+                && onlineUrlKeys.Contains(CalendarDiscovery.CalendarUrlKey(removedUrl)))
+            {
+                notices.Add($"日历『{name}』已在服务器上恢复，已取消移除");
+                keptIds.Add(id);
+                _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(removedUrl));
+                if (stored.TryGetValue(id, out var restoredInfo))
+                    restoredInfo.IsMissingOnServer = false;
+                continue;
+            }
+
             var summary = await manager.GetCalendarSafetySummaryAsync(id);
             if (summary is null) continue; // Already gone.
 
@@ -866,10 +902,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 notices.Add($"日历『{name}』已在服务器上恢复，未移除");
                 keptIds.Add(id);
-                if (_removedCalendarRows.TryGetValue(id, out var restored) && stored.TryGetValue(id, out var currentInfo))
-                    _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(currentInfo.RemoteUrl));
-                else if (_removedCalendarRows.TryGetValue(id, out var restoredRow))
-                    _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(restoredRow.RemoteUrl));
+                if (removedUrl is not null)
+                    _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(removedUrl));
                 continue;
             }
 
@@ -882,10 +916,31 @@ public sealed partial class SettingsViewModel : ObservableObject
                 {
                     notices.Add($"日历『{name}』仍有 {summary.PendingUploadCount} 条未上传改动和 {summary.ConflictCount} 条冲突，已跳过移除并保留该日历");
                     keptIds.Add(id);
-                    if (stored.TryGetValue(id, out var currentInfo))
-                        _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(currentInfo.RemoteUrl));
+                    if (removedUrl is not null)
+                        _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(removedUrl));
                     continue;
                 }
+
+                var latest = await manager.GetCalendarSafetySummaryAsync(id);
+                if (latest is null) continue; // Already gone.
+                if (!latest.IsMissingOnServer)
+                {
+                    notices.Add($"日历『{name}』已在服务器上恢复，未移除");
+                    keptIds.Add(id);
+                    if (removedUrl is not null)
+                        _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(removedUrl));
+                    continue;
+                }
+                if (latest.PendingUploadCount != summary.PendingUploadCount
+                    || latest.ConflictCount != summary.ConflictCount)
+                {
+                    notices.Add($"日历『{name}』待处理改动已变化，请重新保存并确认");
+                    keptIds.Add(id);
+                    if (removedUrl is not null)
+                        _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(removedUrl));
+                    continue;
+                }
+                summary = latest;
             }
 
             try
@@ -1082,7 +1137,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             await CollectionHooks.RefreshCollectionsAsync(accountId);
             await ReloadCollectionsAsync();
-            SetStatus("已刷新日历与待办清单", SettingsStatusKind.Success);
+            if (_inlineEditExitNotice is { } inlineNotice)
+            {
+                _inlineEditExitNotice = null;
+                SetStatus(inlineNotice, SettingsStatusKind.Warning);
+            }
+            else
+            {
+                SetStatus("已刷新日历与待办清单", SettingsStatusKind.Success);
+            }
         }
         catch (Exception ex)
         {
@@ -1097,7 +1160,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private async Task ReloadCollectionsAsync()
     {
-        var preserveDrafts = IsDirty;
+        _inlineEditExitNotice = null;
+        var hasInlineEdit = CalendarRows.Any(r => r.IsEditing) || TodoListRows.Any(r => r.IsEditing);
+        var preserveDrafts = IsDirty || hasInlineEdit;
         var account = (await _store.Accounts.GetAllAsync()).FirstOrDefault();
         _todoAccountId = account?.Id;
         var accountLabel = AccountLabel(account);
@@ -1174,6 +1239,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task MergeReloadedCollectionsAsync(Account? account, string accountLabel,
         Guid? currentSelectedCalendarId, string? currentDefaultTodoUrl)
     {
+        var exitNotices = new List<string>();
         if (account is not null)
         {
             var preference = TodoPreferenceService.ForAccount(_settings, account.Id);
@@ -1186,6 +1252,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 if (row.Url is not { } url || !remoteByUrl.TryGetValue(url, out var remote) || !seen.Add(url)) continue;
                 MergeTodoRow(row, remote, preference);
+                if (row.IsEditing && !row.CanEditRemote)
+                {
+                    row.IsEditing = false;
+                    row.EditName = row.Name;
+                    exitNotices.Add(row.IsMissingOnServer
+                        ? $"待办清单『{row.Name}』在服务器上已缺失，无法重命名，已退出编辑"
+                        : $"待办清单『{row.Name}』为只读，无法重命名，已退出编辑");
+                }
                 merged.Add(row);
             }
             foreach (var list in TodoPreferenceService.Arrange(preference, lists))
@@ -1227,8 +1301,19 @@ public sealed partial class SettingsViewModel : ObservableObject
             var preserveName = row.IsEditing
                 || !string.Equals(row.DisplayName, row.Source.DisplayName, StringComparison.Ordinal);
             var preserveSelection = row.IsSelected != row.Source.IsSelected;
-            var preserveColor = !StringEquals(row.Color, row.Source.Color);
-            row.MergeRemote(remote, preserveName, preserveSelection, preserveColor);
+            var pendingColor = _pendingCalendarColorSync.TryGetValue(row.Id, out var pending);
+            var preserveColor = pendingColor || !StringEquals(row.Color, row.Source.Color);
+            row.MergeRemote(remote, preserveName, preserveSelection, preserveColor, preserveServerColor: pendingColor);
+            if (pendingColor && !StringEquals(row.Color, pending))
+                row.Color = pending;
+            if (row.IsEditing && !row.CanEditRemote)
+            {
+                row.IsEditing = false;
+                row.EditName = row.DisplayName;
+                exitNotices.Add(row.IsMissingOnServer
+                    ? $"日历『{row.DisplayName}』在服务器上已缺失，无法重命名，已退出编辑"
+                    : $"日历『{row.DisplayName}』为只读，无法重命名，已退出编辑");
+            }
             mergedCalendars.Add(row);
         }
         foreach (var remote in calendars)
@@ -1254,6 +1339,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         SelectedCalendar = Calendars.FirstOrDefault(c => c.Id == currentSelectedCalendarId)
                            ?? Calendars.FirstOrDefault(c => c.Id == _settings.DefaultCalendarId)
                            ?? Calendars.FirstOrDefault();
+        _inlineEditExitNotice = exitNotices.Count > 0 ? string.Join("；", exitNotices) : null;
     }
 
     private static void MergeTodoRow(TodoListRow row, CalendarInfo remote, TodoPreferences preference)
@@ -1839,14 +1925,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(HasChanges));
         }
 
-        public void MergeRemote(CalendarInfo remote, bool preserveDisplayName, bool preserveSelection, bool preserveColor)
+        public void MergeRemote(CalendarInfo remote, bool preserveDisplayName, bool preserveSelection, bool preserveColor, bool preserveServerColor = false)
         {
             var readOnlyChanged = _source.IsReadOnly != remote.IsReadOnly;
             var missingChanged = _source.IsMissingOnServer != remote.IsMissingOnServer;
             _source.AccountId = remote.AccountId;
             _source.RemoteUrl = remote.RemoteUrl;
             _source.DisplayName = remote.DisplayName;
-            _source.Color = remote.Color;
+            if (!preserveServerColor)
+                _source.Color = remote.Color;
             _source.SortOrder = remote.SortOrder;
             _source.SupportsSyncToken = remote.SupportsSyncToken;
             _source.Ctag = remote.Ctag;

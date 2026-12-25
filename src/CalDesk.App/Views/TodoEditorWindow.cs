@@ -469,6 +469,11 @@ public sealed class TodoEditorWindow : Window
 
     private void Refresh()
     {
+        foreach (var oldRow in _rows.Children.OfType<StackPanel>())
+        {
+            if (oldRow.Children.Count > 1 && oldRow.Children[1] is TextBox oldText)
+                DetachAdorner(oldText);
+        }
         _rows.Children.Clear();
         if (!_notes.IsVisible && _draft.Steps == null) _notes.Text = _draft.Description;
         var stepsMode = _draft.Steps != null;
@@ -539,17 +544,29 @@ public sealed class TodoEditorWindow : Window
             if (AdornerLayer.GetAdorner(text) is not StrikethroughAdorner)
                 AdornerLayer.SetAdorner(text, new StrikethroughAdorner(text));
         }
-        else if (AdornerLayer.GetAdorner(text) is StrikethroughAdorner)
+        else
         {
+            DetachAdorner(text);
+        }
+    }
+
+    private static void DetachAdorner(TextBox text)
+    {
+        if (AdornerLayer.GetAdorner(text) is StrikethroughAdorner adorner)
+        {
+            adorner.Detach();
             AdornerLayer.SetAdorner(text, null);
         }
     }
 
     /// <summary>Avalonia's TextBox has no TextDecorations; a thin non-interactive adorner draws
     /// the completed-step strike line over the text without changing the row's editing controls.</summary>
-    private sealed class StrikethroughAdorner : Control
+    internal sealed class StrikethroughAdorner : Control, IDisposable
     {
         private readonly TextBox _target;
+        private bool _attached;
+
+        internal bool IsAttached => _attached;
 
         public static readonly StyledProperty<IBrush?> StrokeProperty =
             AvaloniaProperty.Register<StrikethroughAdorner, IBrush?>(nameof(Stroke));
@@ -568,12 +585,28 @@ public sealed class TodoEditorWindow : Window
             this.Bind(StrokeProperty, this.GetResourceObservable("MutedForegroundBrush"));
             target.PropertyChanged += OnTargetPropertyChanged;
             target.TextChanged += OnTargetTextChanged;
+            _attached = true;
         }
 
-        private void OnTargetTextChanged(object? sender, TextChangedEventArgs e) => InvalidateVisual();
+        public void Detach()
+        {
+            if (!_attached) return;
+            _attached = false;
+            _target.PropertyChanged -= OnTargetPropertyChanged;
+            _target.TextChanged -= OnTargetTextChanged;
+        }
+
+        public void Dispose() => Detach();
+
+        private void OnTargetTextChanged(object? sender, TextChangedEventArgs e)
+        {
+            if (!_attached) return;
+            InvalidateVisual();
+        }
 
         private void OnTargetPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
         {
+            if (!_attached) return;
             if (e.Property == TextBox.TextProperty
                 || e.Property == TextBox.FontFamilyProperty
                 || e.Property == TextBox.FontSizeProperty

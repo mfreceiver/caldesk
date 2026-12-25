@@ -772,6 +772,59 @@ public sealed class CollectionManagementTests
     }
 
     [Theory]
+    [InlineData("""<d:response><d:href>/calendars/alice/work/</d:href><d:status>HTTP/1.1 202 Accepted</d:status></d:response>""")]
+    [InlineData("""
+        <d:response><d:href>/calendars/alice/work/</d:href><d:status>HTTP/1.1 200 OK</d:status></d:response>
+        <d:response><d:href>/calendars/alice/work/event.ics</d:href><d:status>HTTP/1.1 202 Accepted</d:status></d:response>
+        """)]
+    [InlineData("""
+        <d:response><d:href>/calendars/alice/work/</d:href><d:propstat><d:prop/><d:status>HTTP/1.1 202 Accepted</d:status></d:propstat></d:response>
+        """)]
+    public async Task DeleteCollection_RejectsAcceptedStatusInsideMultistatus(string responseXml)
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "DELETE")
+                return DavXml(responseXml);
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+            NewClient(server, http).DeleteCollectionAsync(new CalendarInfo { AccountId = server.AccountId, RemoteUrl = server.Origin + "calendars/alice/work/" }));
+        Assert.Equal(CollectionOperationError.InvalidResponse, ex.Error);
+        Assert.Equal(202, ex.StatusCode);
+        Assert.Contains("服务器尚未确认删除完成（HTTP 202），已保留本地数据", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(201)]
+    [InlineData(206)]
+    public async Task DeleteCollection_RejectsOtherUnconfirmedSuccessStatusInsideMultistatus(int status)
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "DELETE")
+                return DavXml($"""<d:response><d:href>{req.Path}</d:href><d:status>HTTP/1.1 {status} Unconfirmed</d:status></d:response>""");
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+            NewClient(server, http).DeleteCollectionAsync(new CalendarInfo { AccountId = server.AccountId, RemoteUrl = server.Origin + "calendars/alice/work/" }));
+        Assert.Equal(CollectionOperationError.InvalidResponse, ex.Error);
+        Assert.Equal(status, ex.StatusCode);
+    }
+
+    [Theory]
     [InlineData(403, CollectionOperationError.Forbidden)]
     [InlineData(412, CollectionOperationError.Conflict)]
     public async Task DeleteCollection_RejectsSubresourceFailureWhenTargetSucceeds(int subStatus, CollectionOperationError expected)

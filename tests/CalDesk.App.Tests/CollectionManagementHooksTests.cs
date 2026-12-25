@@ -1,5 +1,6 @@
 using CalDesk.App.Models;
 using CalDesk.App.Services;
+using CalDesk.CalDav;
 using CalDesk.Core.Models;
 using CalDesk.Core.Services;
 using CalDesk.Storage;
@@ -16,6 +17,203 @@ public sealed class CollectionManagementHooksTests
         {
             var message = CollectionManagementHooks.DescribeError(new CollectionOperationException("raw", error));
             Assert.False(string.IsNullOrWhiteSpace(message));
+        }
+    }
+
+    [Theory]
+    [InlineData("服务器可能已创建集合，但返回地址无法验证，请先刷新同步核对后再重试，以免重复创建")]
+    [InlineData("已请求创建，请先刷新同步核对集合是否出现")]
+    [InlineData("服务器已处理删除请求，结果尚未确认删除，请先刷新同步核对")]
+    public void DescribeError_InvalidResponsePassesVerificationHintThrough(string raw)
+    {
+        var message = CollectionManagementHooks.DescribeError(
+            new CollectionOperationException(raw, CollectionOperationError.InvalidResponse));
+
+        Assert.Equal(raw, message);
+    }
+
+    [Theory]
+    [InlineData("unexpected body")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void DescribeError_GenericInvalidResponseUsesFallback(string raw)
+    {
+        var message = CollectionManagementHooks.DescribeError(
+            new CollectionOperationException(raw, CollectionOperationError.InvalidResponse));
+
+        Assert.Equal("服务器返回了无法识别的响应。", message);
+    }
+
+    [Fact]
+    public async Task CreateAndDelete_OnBackgroundContinuation_SurviveThrowingChangedCallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+
+            var fake = new FakeCollectionClient();
+            var notifications = 0;
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake), () =>
+            {
+                Interlocked.Increment(ref notifications);
+                throw new InvalidOperationException("UI refresh touched from a background thread");
+            });
+
+            Task<CalendarInfo> createTask;
+            using (await CollectionSyncCoordinator.EnterAccountAsync(account.Id, ct))
+                createTask = hooks.CreateCalendarAsync(account.Id, "竞态", null, ct);
+
+            var created = await createTask;
+            Assert.Equal("竞态", created.DisplayName);
+            Assert.NotNull(await store.Calendars.GetAsync(created.Id, ct));
+            Assert.Equal(1, Volatile.Read(ref notifications));
+
+            Task deleteTask;
+            using (await CollectionSyncCoordinator.EnterAccountAsync(account.Id, ct))
+                deleteTask = hooks.DeleteCalendarAsync(created.Id, ct);
+
+            await deleteTask;
+            Assert.Null(await store.Calendars.GetAsync(created.Id, ct));
+            Assert.Equal(1, fake.DeleteCalls);
+            Assert.Equal(2, Volatile.Read(ref notifications));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteCalendar_RunsInsideSerializeWithSyncGate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://dav.example/u/work/",
+                DisplayName = "Work",
+                IsSelected = true,
+            };
+            await store.Calendars.UpsertAsync(calendar, ct);
+
+            var syncGate = new SemaphoreSlim(1, 1);
+            var deleteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDelete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fake = new FakeCollectionClient
+            {
+                OnDelete = async (_, _) =>
+                {
+                    deleteStarted.TrySetResult();
+                    await releaseDelete.Task;
+                },
+            };
+            var serializedCalls = 0;
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake),
+                serializeWithSync: async action =>
+                {
+                    Interlocked.Increment(ref serializedCalls);
+                    await syncGate.WaitAsync();
+                    try
+                    {
+                        await action();
+                    }
+                    finally
+                    {
+                        syncGate.Release();
+                    }
+                });
+
+            var deleteTask = hooks.DeleteCalendarAsync(calendar.Id, ct);
+            try
+            {
+                await deleteStarted.Task.WaitAsync(ct);
+                Assert.Equal(1, Volatile.Read(ref serializedCalls));
+                // A concurrent event sync must not be able to acquire the serialization gate while
+                // the remote DELETE is awaiting its HTTP response.
+                Assert.False(syncGate.Wait(0, ct));
+            }
+            finally
+            {
+                releaseDelete.TrySetResult();
+            }
+            await deleteTask.WaitAsync(ct);
+
+            Assert.True(syncGate.Wait(0, ct));
+            syncGate.Release();
+            Assert.Equal(1, fake.DeleteCalls);
+            Assert.Null(await store.Calendars.GetAsync(calendar.Id, ct));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteCalendar_AcquiresSyncSerializationBeforeAccountGate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://dav.example/u/work/",
+                DisplayName = "Work",
+                IsSelected = true,
+            };
+            await store.Calendars.UpsertAsync(calendar, ct);
+
+            var serializeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(new FakeCollectionClient()),
+                serializeWithSync: async action =>
+                {
+                    serializeEntered.TrySetResult();
+                    await action();
+                });
+
+            var accountGate = await CollectionSyncCoordinator.EnterAccountAsync(account.Id, ct);
+            var deleteTask = hooks.DeleteCalendarAsync(calendar.Id, ct);
+            try
+            {
+                await serializeEntered.Task.WaitAsync(ct);
+                Assert.False(deleteTask.IsCompleted);
+            }
+            finally
+            {
+                accountGate.Dispose();
+            }
+            await deleteTask.WaitAsync(ct);
+            Assert.Null(await store.Calendars.GetAsync(calendar.Id, ct));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
         }
     }
 
@@ -244,13 +442,20 @@ public sealed class CollectionManagementHooksTests
             await store.Calendars.UpsertAsync(calendar, ct);
 
             var fake = new FakeCollectionClient { Discovered = [] };
-            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake));
+            var notified = 0;
+            var todoRefreshed = false;
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake),
+                () => notified++,
+                _ => { todoRefreshed = true; return Task.CompletedTask; });
 
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => hooks.RefreshCollectionsAsync(account.Id, ct));
             Assert.Contains("为避免误标为缺失", ex.Message);
             var stored = await store.Calendars.GetAsync(calendar.Id, ct);
             Assert.NotNull(stored);
             Assert.False(stored.IsMissingOnServer);
+            Assert.Equal(0, notified);
+            Assert.False(todoRefreshed);
+            Assert.Equal(0, fake.DeleteCalls);
         }
         finally
         {

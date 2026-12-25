@@ -1,3 +1,4 @@
+using CalDesk.App.Diagnostics;
 using CalDesk.App.Models;
 using CalDesk.App.ViewModels;
 using CalDesk.CalDav;
@@ -18,18 +19,46 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
     private readonly ICalDavClientFactory _factory;
     private readonly Action? _changed;
     private readonly Func<CancellationToken, Task>? _refreshTodos;
+    private readonly Func<Func<Task>, Task>? _serializeWithSync;
     private SettingsService? _settingsService;
 
     public CollectionManagementHooks(
         StorageServices store,
         ICalDavClientFactory factory,
         Action? changed = null,
-        Func<CancellationToken, Task>? refreshTodos = null)
+        Func<CancellationToken, Task>? refreshTodos = null,
+        Func<Func<Task>, Task>? serializeWithSync = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _changed = changed;
         _refreshTodos = refreshTodos;
+        _serializeWithSync = serializeWithSync;
+    }
+
+    private void NotifyChanged()
+    {
+        if (_changed is null) return;
+        try
+        {
+            _changed();
+        }
+        catch (Exception ex)
+        {
+            // The server and local database commits have already succeeded; a UI refresh failure
+            // must never be reported back to the caller as a failed collection operation.
+            StartupLog.Log(ex, "Refreshing after collection change");
+        }
+    }
+
+    private async Task SerializeWithSyncAsync(Func<Task> action)
+    {
+        if (_serializeWithSync is null)
+        {
+            await action().ConfigureAwait(false);
+            return;
+        }
+        await _serializeWithSync(action).ConfigureAwait(false);
     }
 
     /// <summary>Lets remote collection mutations keep the persisted todo preferences in step
@@ -94,7 +123,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                 created.IsMissingOnServer = false;
                 created.UpdatedAt = DateTimeOffset.UtcNow;
                 await _store.Calendars.UpsertAsync(created, ct);
-                _changed?.Invoke();
+                NotifyChanged();
                 return created;
             }
         }
@@ -123,7 +152,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                 CalendarDiscovery.ApplyPushedMetadata(calendar, updated);
                 calendar.UpdatedAt = DateTimeOffset.UtcNow;
                 await _store.Calendars.UpsertAsync(calendar, ct);
-                _changed?.Invoke();
+                NotifyChanged();
             }
         }
         catch (CollectionOperationException ex)
@@ -152,7 +181,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                 CalendarDiscovery.ApplyPushedMetadata(calendar, updated);
                 calendar.UpdatedAt = DateTimeOffset.UtcNow;
                 await _store.Calendars.UpsertAsync(calendar, ct);
-                _changed?.Invoke();
+                NotifyChanged();
             }
         }
         catch (CollectionOperationException ex)
@@ -174,42 +203,45 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
 
         try
         {
-            using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
+            await SerializeWithSyncAsync(async () =>
             {
-                var calendar = await RequireCalendarAsync(calendarId, ct);
-                if (calendar.AccountId != accountId ||
-                    !string.Equals(calendar.RemoteUrl, expectedUrl, StringComparison.Ordinal))
-                    throw new InvalidOperationException("日历在删除前已发生变化，请刷新后重试。");
-                if (calendar.IsReadOnly)
-                    throw new InvalidOperationException("该日历为只读，无法从服务器删除。");
-
-                var summary = await manager.GetCalendarSafetySummaryAsync(calendarId, ct)
-                    ?? throw new InvalidOperationException("找不到对应的本地日历，请刷新后重试。");
-                EnsureSafeToDelete(summary, "日历");
-
-                await using var client = await _factory.CreateAsync(account, ct);
-                var collections = RequireCollectionClient(client);
-                await collections.DeleteCollectionAsync(calendar, ct);
-
-                RemoteDeleteFinalization finalization;
-                if (_store.Calendars is CalendarRepository repository)
+                using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
                 {
-                    finalization = await repository.TryFinalizeRemoteDeleteAsync(calendarId, ct);
-                }
-                else
-                {
-                    await _store.Calendars.UpdateMissingOnServerAsync(calendarId, true, ct);
-                    await manager.RemoveMissingCalendarAsync(calendarId, allowDiscardPending: false, ct);
-                    finalization = new RemoteDeleteFinalization(true, null);
-                }
+                    var calendar = await RequireCalendarAsync(calendarId, ct);
+                    if (calendar.AccountId != accountId ||
+                        !string.Equals(calendar.RemoteUrl, expectedUrl, StringComparison.Ordinal))
+                        throw new InvalidOperationException("日历在删除前已发生变化，请刷新后重试。");
+                    if (calendar.IsReadOnly)
+                        throw new InvalidOperationException("该日历为只读，无法从服务器删除。");
 
-                if (!finalization.Removed && finalization.Summary is { } residue)
-                {
-                    _changed?.Invoke();
-                    throw new InvalidOperationException(DescribeDeleteResidue(residue, "日历"));
+                    var summary = await manager.GetCalendarSafetySummaryAsync(calendarId, ct)
+                        ?? throw new InvalidOperationException("找不到对应的本地日历，请刷新后重试。");
+                    EnsureSafeToDelete(summary, "日历");
+
+                    await using var client = await _factory.CreateAsync(account, ct);
+                    var collections = RequireCollectionClient(client);
+                    await collections.DeleteCollectionAsync(calendar, ct);
+
+                    RemoteDeleteFinalization finalization;
+                    if (_store.Calendars is CalendarRepository repository)
+                    {
+                        finalization = await repository.TryFinalizeRemoteDeleteAsync(calendarId, ct);
+                    }
+                    else
+                    {
+                        await _store.Calendars.UpdateMissingOnServerAsync(calendarId, true, ct);
+                        await manager.RemoveMissingCalendarAsync(calendarId, allowDiscardPending: false, ct);
+                        finalization = new RemoteDeleteFinalization(true, null);
+                    }
+
+                    if (!finalization.Removed && finalization.Summary is { } residue)
+                    {
+                        NotifyChanged();
+                        throw new InvalidOperationException(DescribeDeleteResidue(residue, "日历"));
+                    }
+                    NotifyChanged();
                 }
-                _changed?.Invoke();
-            }
+            }).ConfigureAwait(false);
         }
         catch (CollectionOperationException ex)
         {
@@ -233,7 +265,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                 created.IsMissingOnServer = false;
                 created.UpdatedAt = DateTimeOffset.UtcNow;
                 await _store.Todos.CacheListAsync(created, ct);
-                _changed?.Invoke();
+                NotifyChanged();
                 return created;
             }
         }
@@ -263,7 +295,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                     CalendarDiscovery.ApplyPushedMetadata(list, updated);
                     await _store.Todos.CacheListAsync(list, ct);
                 }
-                _changed?.Invoke();
+                NotifyChanged();
             }
         }
         catch (CollectionOperationException ex)
@@ -287,7 +319,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
                     list, new CollectionUpdateRequest(ColorHex: patchColor), ct);
                 CalendarDiscovery.ApplyPushedMetadata(list, updated);
                 // Local todo list colours are persisted in TodoPreferences; keep remote update authoritative.
-                _changed?.Invoke();
+                NotifyChanged();
             }
         }
         catch (CollectionOperationException ex)
@@ -306,45 +338,48 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
 
         try
         {
-            using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
+            await SerializeWithSyncAsync(async () =>
             {
-                var list = await RequireTodoListAsync(accountId, remoteUrl, ct);
-                if (!string.Equals(list.RemoteUrl, remoteUrl, StringComparison.Ordinal))
-                    throw new InvalidOperationException("待办清单在删除前已发生变化，请刷新后重试。");
-                if (list.IsReadOnly)
-                    throw new InvalidOperationException("该待办清单为只读，无法从服务器删除。");
-
-                var summary = await manager.GetListSafetySummaryAsync(accountId, remoteUrl, ct)
-                    ?? throw new InvalidOperationException("找不到对应的本地待办清单，请刷新后重试。");
-                EnsureSafeToDelete(summary, "待办清单");
-
-                await using var client = await _factory.CreateAsync(account, ct);
-                var collections = RequireCollectionClient(client);
-                await collections.DeleteCollectionAsync(list, ct);
-                // Record before any subsequent await so an older in-flight list sync cannot resurrect it.
-                CollectionSyncCoordinator.RecordListDeletion(accountId, remoteUrl);
-
-                RemoteDeleteFinalization finalization;
-                if (_store.Todos is TodoStore todoStore)
+                using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
                 {
-                    finalization = await todoStore.TryFinalizeRemoteDeleteAsync(accountId, remoteUrl, ct);
-                }
-                else
-                {
-                    list.IsMissingOnServer = true;
-                    await _store.Todos.CacheListAsync(list, ct);
-                    await manager.RemoveMissingListAsync(accountId, remoteUrl, allowDiscardPending: false, ct);
-                    finalization = new RemoteDeleteFinalization(true, null);
-                }
+                    var list = await RequireTodoListAsync(accountId, remoteUrl, ct);
+                    if (!string.Equals(list.RemoteUrl, remoteUrl, StringComparison.Ordinal))
+                        throw new InvalidOperationException("待办清单在删除前已发生变化，请刷新后重试。");
+                    if (list.IsReadOnly)
+                        throw new InvalidOperationException("该待办清单为只读，无法从服务器删除。");
 
-                if (!finalization.Removed && finalization.Summary is { } residue)
-                {
-                    _changed?.Invoke();
-                    throw new InvalidOperationException(DescribeDeleteResidue(residue, "待办清单"));
+                    var summary = await manager.GetListSafetySummaryAsync(accountId, remoteUrl, ct)
+                        ?? throw new InvalidOperationException("找不到对应的本地待办清单，请刷新后重试。");
+                    EnsureSafeToDelete(summary, "待办清单");
+
+                    await using var client = await _factory.CreateAsync(account, ct);
+                    var collections = RequireCollectionClient(client);
+                    await collections.DeleteCollectionAsync(list, ct);
+                    // Record before any subsequent await so an older in-flight list sync cannot resurrect it.
+                    CollectionSyncCoordinator.RecordListDeletion(accountId, remoteUrl);
+
+                    RemoteDeleteFinalization finalization;
+                    if (_store.Todos is TodoStore todoStore)
+                    {
+                        finalization = await todoStore.TryFinalizeRemoteDeleteAsync(accountId, remoteUrl, ct);
+                    }
+                    else
+                    {
+                        list.IsMissingOnServer = true;
+                        await _store.Todos.CacheListAsync(list, ct);
+                        await manager.RemoveMissingListAsync(accountId, remoteUrl, allowDiscardPending: false, ct);
+                        finalization = new RemoteDeleteFinalization(true, null);
+                    }
+
+                    if (!finalization.Removed && finalization.Summary is { } residue)
+                    {
+                        NotifyChanged();
+                        throw new InvalidOperationException(DescribeDeleteResidue(residue, "待办清单"));
+                    }
+                    RemoveDeletedTodoPreferences(accountId, remoteUrl);
+                    NotifyChanged();
                 }
-                RemoveDeletedTodoPreferences(accountId, remoteUrl);
-                _changed?.Invoke();
-            }
+            }).ConfigureAwait(false);
         }
         catch (CollectionOperationException ex)
         {
@@ -357,28 +392,31 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
         var account = await RequireAccountAsync(accountId, ct);
         try
         {
-            await using var client = await _factory.CreateAsync(account, ct)
-                ?? throw new InvalidOperationException("无法创建 CalDAV 客户端。");
-            using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
+            await SerializeWithSyncAsync(async () =>
             {
-                var discovered = await client.DiscoverCalendarsAsync(ct);
-                var stored = await _store.Calendars.GetAllAsync(ct);
-                var own = stored.Where(calendar => calendar.AccountId == accountId).ToList();
-                if (discovered.Count == 0 && own.Any(calendar => !calendar.IsMissingOnServer))
-                    throw new InvalidOperationException(
-                        "服务器未返回任何日历，但本地仍存在在线日历；为避免误标为缺失，本次刷新未修改本地日历。请检查连接或服务器配置后重试。");
+                await using var client = await _factory.CreateAsync(account, ct)
+                    ?? throw new InvalidOperationException("无法创建 CalDAV 客户端。");
+                using (await CollectionSyncCoordinator.EnterAccountAsync(accountId, ct).ConfigureAwait(false))
+                {
+                    var discovered = await client.DiscoverCalendarsAsync(ct);
+                    var stored = await _store.Calendars.GetAllAsync(ct);
+                    var own = stored.Where(calendar => calendar.AccountId == accountId).ToList();
+                    if (discovered.Count == 0 && own.Any(calendar => !calendar.IsMissingOnServer))
+                        throw new InvalidOperationException(
+                            "服务器未返回任何日历，但本地仍存在在线日历；为避免误标为缺失，本次刷新未修改本地日历。请检查连接或服务器配置后重试。");
 
-                foreach (var merged in CalendarDiscovery.Merge(accountId, stored, discovered))
-                    await _store.Calendars.UpsertAsync(merged, ct);
-            }
+                    foreach (var merged in CalendarDiscovery.Merge(accountId, stored, discovered))
+                        await _store.Calendars.UpsertAsync(merged, ct);
+                }
 
-            // The todo sync takes the same per-account coordinator gate itself, so release it first.
-            if (_refreshTodos is not null)
-                await _refreshTodos(ct);
-            else if (client is CalDavClient calDavClient)
-                await new TodoSyncEngine(calDavClient, _store.Todos).SyncAsync(ct);
+                // The todo sync takes the same per-account coordinator gate itself, so release it first.
+                if (_refreshTodos is not null)
+                    await _refreshTodos(ct);
+                else if (client is CalDavClient calDavClient)
+                    await new TodoSyncEngine(calDavClient, _store.Todos).SyncAsync(ct);
 
-            _changed?.Invoke();
+                NotifyChanged();
+            }).ConfigureAwait(false);
         }
         catch (CollectionOperationException ex)
         {
@@ -395,10 +433,17 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
         CollectionOperationError.InsufficientStorage => "服务器存储空间不足（507）。",
         CollectionOperationError.NotFound => "此集合在服务器上已不存在。",
         CollectionOperationError.InvalidInput => "集合参数无效：" + ex.Message,
+        CollectionOperationError.InvalidResponse when HasVerificationHint(ex.Message) => ex.Message,
         CollectionOperationError.InvalidResponse => "服务器返回了无法识别的响应。",
         CollectionOperationError.Network => "网络暂时不可用，请稍后重试。",
         _ => "服务器处理失败，请稍后重试。",
     };
+
+    private static bool HasVerificationHint(string? message) =>
+        !string.IsNullOrWhiteSpace(message)
+        && (message.Contains("可能已创建", StringComparison.Ordinal)
+            || message.Contains("请先刷新", StringComparison.Ordinal)
+            || message.Contains("尚未确认删除", StringComparison.Ordinal));
 
     private static string DescribeDeleteResidue(CollectionSafetySummary summary, string kindLabel)
     {

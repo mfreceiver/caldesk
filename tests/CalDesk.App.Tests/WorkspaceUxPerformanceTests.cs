@@ -298,6 +298,47 @@ public sealed class WorkspaceUxPerformanceTests
     }
 
     [AvaloniaFact]
+    public void BackToBackSameRangeTimelineRefreshesBeforeRestoreKeepOriginalOffset()
+    {
+        var date = new DateOnly(2026, 12, 7);
+        var day = new WorkspaceState(WorkspaceMode.Day, date, date, date);
+        var actions = Actions();
+        var wide = OverlappingDay(date, timedCount: 6, withAllDay: true);
+        var calendar = new CalendarPane();
+        var window = new Window { Width = 380, Height = 620, Content = calendar };
+        window.Show();
+        try
+        {
+            void Settle()
+            {
+                Dispatcher.UIThread.RunJobs();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            calendar.Render(day, wide, actions);
+            Settle();
+            var first = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.True(first.Viewport.Width > 0 && first.Viewport.Height > 0);
+            var saved = new Vector(120, 400);
+            first.Offset = saved;
+            Assert.Equal(saved.X, first.Offset.X, 3);
+            Assert.Equal(saved.Y, first.Offset.Y, 3);
+
+            // Two same-range refreshes queued before the delayed restore flushes: the second
+            // refresh must not read the fresh ScrollViewer's zero offset as the offset to keep.
+            calendar.Render(day, wide with { }, actions);
+            calendar.Render(day, wide with { }, actions);
+            Settle();
+
+            var final = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.NotSame(first, final);
+            Assert.Equal(saved.X, final.Offset.X, 3);
+            Assert.Equal(saved.Y, final.Offset.Y, 3);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Panes_SkipIdenticalSnapshotsAndCancelTransitionsOnDetach()
     {
         var date = new DateOnly(2026, 12, 7);

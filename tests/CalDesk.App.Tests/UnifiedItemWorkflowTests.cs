@@ -746,6 +746,80 @@ public sealed class UnifiedItemWorkflowTests
         finally { if (window.IsVisible) window.Close(); }
     }
 
+    [AvaloniaFact]
+    public void QuickAddTodoWithOnlyNotesPromptsBeforeClosing()
+    {
+        using var fixture = new CalendarViewFixture();
+        var store = fixture.Harness.Store;
+        var vm = new QuickAddViewModel(new EventService(store.Events, store.SyncOperations, store),
+            new AppSettings(), fixture.Harness.Runner, []);
+        vm.IsTodo = true;
+        vm.Notes = "仅备注草稿";
+        var confirmed = false;
+        var prompts = 0;
+        var window = new QuickAddWindow
+        {
+            DataContext = vm,
+            ConfirmDiscardTodo = () => { prompts++; return confirmed; },
+        };
+        window.Show();
+        try
+        {
+            Assert.Equal("", vm.Title);
+            window.Close();
+            Assert.True(window.IsVisible);
+            Assert.Equal(1, prompts);
+
+            confirmed = true;
+            window.Close();
+            Assert.False(window.IsVisible);
+            Assert.Equal(2, prompts);
+        }
+        finally { if (window.IsVisible) window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TodoEditorWindowRepeatedStepTogglesDetachPreviousStrikethroughAdorners()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("- [x] 收集资料");
+        var window = new TodoEditorWindow(draft);
+        window.Show();
+        try
+        {
+            var row = Assert.IsType<StackPanel>(Field<StackPanel>(window, "_rows").Children[0]);
+            var check = Assert.IsType<CheckBox>(row.Children[0]);
+            var text = Assert.IsType<TextBox>(row.Children[1]);
+            var seen = new List<TodoEditorWindow.StrikethroughAdorner>();
+
+            for (var i = 0; i < 10; i++)
+            {
+                var old = Assert.IsType<TodoEditorWindow.StrikethroughAdorner>(
+                    Avalonia.Controls.Primitives.AdornerLayer.GetAdorner(text));
+                Assert.True(old.IsAttached);
+                Assert.DoesNotContain(old, seen);
+
+                check.IsChecked = false;
+                Assert.False(old.IsAttached);
+                Assert.Null(Avalonia.Controls.Primitives.AdornerLayer.GetAdorner(text));
+                seen.Add(old);
+
+                // Detached adorners must ignore later text edits from the step box.
+                text.Text = $"修改 {i}";
+
+                check.IsChecked = true;
+                var next = Assert.IsType<TodoEditorWindow.StrikethroughAdorner>(
+                    Avalonia.Controls.Primitives.AdornerLayer.GetAdorner(text));
+                Assert.True(next.IsAttached);
+                Assert.NotSame(old, next);
+            }
+
+            Assert.Equal(10, seen.Count);
+            Assert.False(seen[^1].IsAttached);
+            Assert.True(draft.Steps![0].Completed);
+        }
+        finally { window.Close(); }
+    }
+
     private static void ClickControl(Window window, Control control)
     {
         var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);

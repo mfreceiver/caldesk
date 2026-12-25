@@ -71,7 +71,9 @@ public partial class QuickAddWindow : Window
                 e.Cancel = true;
                 return;
             }
-            if (vm.IsTodo && !vm.TodoSaved && !string.IsNullOrWhiteSpace(vm.Title) && !ConfirmDiscardTodo())
+            if (vm.IsTodo && !vm.TodoSaved
+                && (!string.IsNullOrWhiteSpace(vm.Title) || !string.IsNullOrWhiteSpace(vm.Notes))
+                && !ConfirmDiscardTodo())
                 e.Cancel = true;
         };
 
@@ -166,7 +168,8 @@ public partial class QuickAddWindow : Window
             else vm.ReportCannotSave();
             return;
         }
-        if (e.Key != Key.Escape || !vm.IsTodo || string.IsNullOrWhiteSpace(vm.Title))
+        if (e.Key != Key.Escape || !vm.IsTodo
+            || (string.IsNullOrWhiteSpace(vm.Title) && string.IsNullOrWhiteSpace(vm.Notes)))
             return;
         if (TodoPicker.IsDropDownOpen)
         {

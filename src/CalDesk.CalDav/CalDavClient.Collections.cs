@@ -285,6 +285,22 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
                 return;
             }
 
+            if (code == 202)
+            {
+                throw new CollectionOperationException(
+                    "服务器尚未确认删除完成（HTTP 202），已保留本地数据",
+                    CollectionOperationError.InvalidResponse,
+                    202);
+            }
+
+            if (code is >= 200 and < 300)
+            {
+                throw new CollectionOperationException(
+                    $"DELETE returned unconfirmed success status: {code}.",
+                    CollectionOperationError.InvalidResponse,
+                    code);
+            }
+
             throw await MapHttpFailureAsync("DELETE", target.AbsolutePath, resp, ct).ConfigureAwait(false);
         }
     }
@@ -733,10 +749,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             {
                 var responseStatus = ParseRequiredStatus(responseStatusElement, "DELETE response");
                 hadOutcome = true;
-                if (responseStatus is < 200 or >= 300)
-                {
-                    throw DeleteFailure(responseStatus);
-                }
+                EnsureDeleteStatusConfirmed(responseStatus);
             }
 
             foreach (var propstat in response.Elements(DavNs + "propstat"))
@@ -749,10 +762,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
 
                 var status = ParseRequiredStatus(propstatStatus, "DELETE propstat");
                 hadOutcome = true;
-                if (status is < 200 or >= 300)
-                {
-                    throw DeleteFailure(status);
-                }
+                EnsureDeleteStatusConfirmed(status);
             }
 
             if (!hadOutcome)
@@ -765,6 +775,32 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         {
             throw new CollectionOperationException("DELETE multistatus response did not reference the target collection.", CollectionOperationError.InvalidResponse);
         }
+    }
+
+    private static void EnsureDeleteStatusConfirmed(int status)
+    {
+        if (status is 200 or 204)
+        {
+            return;
+        }
+
+        if (status == 202)
+        {
+            throw new CollectionOperationException(
+                "服务器尚未确认删除完成（HTTP 202），已保留本地数据",
+                CollectionOperationError.InvalidResponse,
+                202);
+        }
+
+        if (status is >= 200 and < 300)
+        {
+            throw new CollectionOperationException(
+                $"DELETE returned unconfirmed success status: {status}.",
+                CollectionOperationError.InvalidResponse,
+                status);
+        }
+
+        throw DeleteFailure(status);
     }
 
     private static CollectionOperationException DeleteFailure(int status) =>

@@ -21,6 +21,8 @@ internal sealed partial class CalendarPane : UserControl
     private WorkspaceData? _renderedData;
     private WorkspaceActions? _renderedActions;
     private bool _invalidate;
+    private Vector? _pendingTimelineOffset;
+    private long _timelineRestoreVersion;
     private (DateOnly Day, Point Position, ulong Time)? _lastTap;
     private DateTime _lastWheel;
 
@@ -55,9 +57,19 @@ internal sealed partial class CalendarPane : UserControl
                                 previous.Mode == state.Mode &&
                                 previous.Start == state.Start &&
                                 previous.End == state.End;
-        var preserveTimelineOffset = sameTimelineRange && Content is ScrollViewer oldScroll
-            ? (Vector?)oldScroll.Offset
-            : null;
+        Vector? preserveTimelineOffset;
+        if (sameTimelineRange)
+        {
+            preserveTimelineOffset = _pendingTimelineOffset
+                ?? (Content is ScrollViewer oldScroll ? oldScroll.Offset : null);
+            _pendingTimelineOffset = preserveTimelineOffset;
+        }
+        else
+        {
+            _pendingTimelineOffset = null;
+            preserveTimelineOffset = null;
+        }
+        var restoreVersion = ++_timelineRestoreVersion;
         _renderedState = state;
         _renderedData = data;
         _renderedActions = actions;
@@ -67,7 +79,7 @@ internal sealed partial class CalendarPane : UserControl
         Content = state.Mode switch
         {
             WorkspaceMode.Month => Month(state, data, actions, today),
-            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions, today, preserveTimelineOffset),
+            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions, today, preserveTimelineOffset, restoreVersion),
             _ => new TextBlock()
         };
     }
@@ -435,7 +447,8 @@ internal sealed partial class CalendarPane : UserControl
         WorkspaceData data,
         WorkspaceActions actions,
         DateOnly today,
-        Vector? preservedOffset)
+        Vector? preservedOffset,
+        long restoreVersion)
     {
         double? earliestTimedTop = null;
         var culture = ZhCulture;
@@ -652,7 +665,8 @@ internal sealed partial class CalendarPane : UserControl
         var offsetApplied = false;
         void ApplyInitialOffset()
         {
-            if (offsetApplied || scroll.Viewport.Height <= 0 || scroll.Viewport.Width <= 0 || scroll.Extent.Width <= 0) return;
+            if (offsetApplied || restoreVersion != _timelineRestoreVersion) return;
+            if (scroll.Viewport.Height <= 0 || scroll.Viewport.Width <= 0 || scroll.Extent.Width <= 0) return;
             var extent = new Size(scroll.Extent.Width, Math.Max(24 * TimelineHourHeight, scroll.Extent.Height));
             var viewport = scroll.Viewport;
             Vector target;
@@ -665,6 +679,7 @@ internal sealed partial class CalendarPane : UserControl
             }
             scroll.Offset = target;
             offsetApplied = true;
+            _pendingTimelineOffset = null;
         }
         scroll.Loaded += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Background);
         scroll.SizeChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Background);

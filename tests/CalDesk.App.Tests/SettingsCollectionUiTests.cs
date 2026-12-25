@@ -373,6 +373,172 @@ public sealed class SettingsCollectionUiTests
         }
     }
 
+    [Fact]
+    public async Task RefreshCollections_PreservesInlineRenameDraftAndEditingState()
+    {
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var work = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            vm.BeginRenameCalendarCommand.Execute(work);
+            Assert.True(work.IsEditing);
+            Assert.True(vm.IsDirty);
+            work.EditName = "工作（改名草稿）";
+
+            await vm.RefreshCollectionsCommand.ExecuteAsync(null);
+
+            Assert.Contains("refresh", hooks.Calls);
+            var refreshed = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            Assert.True(refreshed.IsEditing);
+            Assert.Equal("工作（改名草稿）", refreshed.EditName);
+            Assert.True(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task CalendarColourSync_RetriesAfterRefreshWhenPendingRemoteColourWasSavedLocally()
+    {
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var work = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            var preset = CalendarPalette.Presets[0];
+            work.Color = preset;
+            hooks.FailCalendarColorIds.Add(work.Id);
+            var closed = false;
+            vm.RequestClose += () => closed = true;
+
+            await vm.SaveCommand.ExecuteAsync(null);
+            Assert.False(closed);
+            Assert.True(vm.IsDirty);
+            Assert.Equal(preset, work.Color);
+
+            hooks.FailCalendarColorIds.Clear();
+            await vm.RefreshCollectionsCommand.ExecuteAsync(null);
+            var refreshed = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            Assert.Equal(preset, refreshed.Color);
+
+            var beforeRetry = hooks.CalendarColorIds.Count;
+            await vm.SaveCommand.ExecuteAsync(null);
+            Assert.Contains(refreshed.Id, hooks.CalendarColorIds.Skip(beforeRetry));
+            Assert.True(closed);
+            Assert.False(refreshed.HasColorChange);
+            Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task RefreshCollections_ExitsInlineRenameWhenRowBecomesMissingOrReadOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var work = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            vm.BeginRenameCalendarCommand.Execute(work);
+            work.EditName = "改名中的日历";
+            var todo = vm.TodoListRows.Single(x => x.Name == "工作任务");
+            vm.BeginRenameTodoListCommand.Execute(todo);
+            todo.EditName = "改名中的清单";
+            Assert.True(work.IsEditing);
+            Assert.True(todo.IsEditing);
+
+            var storedWork = (await fixture.Harness.Store.Calendars.GetAllAsync(ct))
+                .Single(c => c.Id == fixture.Work.Id);
+            storedWork.IsMissingOnServer = true;
+            await fixture.Harness.Store.Calendars.UpsertAsync(storedWork, ct);
+            var lists = await fixture.Harness.Store.Todos.GetListsAsync(fixture.Harness.Account.Id, ct);
+            var storedTodo = lists.Single(x => x.RemoteUrl.EndsWith("tasks-work/", StringComparison.Ordinal));
+            storedTodo.IsReadOnly = true;
+            await fixture.Harness.Store.Todos.CacheListAsync(storedTodo, ct);
+
+            await vm.RefreshCollectionsCommand.ExecuteAsync(null);
+
+            Assert.False(work.IsEditing);
+            Assert.False(work.CanEditRemote);
+            Assert.False(todo.IsEditing);
+            Assert.False(todo.CanEditRemote);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("已缺失", vm.StatusText);
+            Assert.Contains("只读", vm.StatusText);
+            Assert.Contains("已退出编辑", vm.StatusText);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    private sealed class StubDiscoveryFactory : ICalDavClientFactory
+    {
+        private readonly IReadOnlyList<CalendarInfo> _calendars;
+
+        public StubDiscoveryFactory(IReadOnlyList<CalendarInfo> calendars) => _calendars = calendars;
+
+        public Task<ICalDavClient> CreateAsync(Account account, CancellationToken ct = default)
+            => Task.FromResult<ICalDavClient>(new StubCalDavClient(account, _calendars));
+    }
+
+    private sealed class StubCalDavClient : ICalDavClient
+    {
+        private readonly IReadOnlyList<CalendarInfo> _calendars;
+
+        public StubCalDavClient(Account account, IReadOnlyList<CalendarInfo> calendars)
+        {
+            Account = account;
+            _calendars = calendars;
+        }
+
+        public Account Account { get; }
+
+        public Task<IReadOnlyList<CalendarInfo>> DiscoverCalendarsAsync(CancellationToken ct = default)
+            => Task.FromResult(_calendars);
+
+        public Task<CalendarQueryResult> QueryEventsAsync(CalendarInfo calendar, DateTimeOffset startUtc, DateTimeOffset endUtc, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task<PutResult> PutEventAsync(CalendarInfo calendar, CalendarEvent evt, string? ifMatchEtag, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task<PutResult> ForcePutEventAsync(CalendarInfo calendar, CalendarEvent evt, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task DeleteEventAsync(CalendarInfo calendar, string href, string? ifMatchEtag, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task<RemoteEventEntry?> GetEventAsync(CalendarInfo calendar, string href, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task<SyncCollectionResult> SyncCollectionAsync(CalendarInfo calendar, string? syncToken, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public Task<CalendarInfo> RefreshCalendarAsync(CalendarInfo calendar, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private sealed class RecordingHooks : ICollectionManagementHooks
     {
         public List<string> Calls { get; } = [];
@@ -797,6 +963,152 @@ public sealed class SettingsCollectionUiTests
             Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(pendingEvent.Id, ct));
             Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(pendingEvent.Id, ct));
             Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Save_StagedMissingRemoval_WhenDiscoveryStillListsCalendar_CancelsRemovalAndKeepsData()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var discovered = new[] { fixture.Work, fixture.Personal, fixture.ReadOnly, fixture.Missing, fixture.Hidden }
+                .Select(c => new CalendarInfo
+                {
+                    AccountId = c.AccountId,
+                    RemoteUrl = c.RemoteUrl,
+                    DisplayName = c.DisplayName,
+                    Color = c.Color,
+                    IsReadOnly = c.IsReadOnly,
+                    IsMissingOnServer = false,
+                    SupportsSyncToken = c.SupportsSyncToken,
+                }).ToList();
+            var credentials = new TestCredentialStore();
+            var settings = new SettingsService(directory);
+            settings.Load();
+            var prompts = new List<string>();
+            var vm = new SettingsViewModel(fixture.Harness.Store, settings, credentials,
+                new StubDiscoveryFactory(discovered), fixture.Harness.Runner, _ => { }, _ => { },
+                (message, _) => { prompts.Add(message); return true; }, hooks);
+            await vm.InitializeAsync();
+
+            var missingRow = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            vm.RemoveCalendarCommand.Execute(missingRow);
+            prompts.Clear();
+            Assert.DoesNotContain(missingRow, vm.CalendarRows);
+
+            var pendingEvent = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = fixture.Missing.Id,
+                Uid = "discovered-restored",
+                Summary = "服务器恢复后保留",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await fixture.Harness.Store.Events.UpsertAsync(pendingEvent, ct);
+            await fixture.Harness.Store.SyncOperations.EnqueueAsync(
+                new SyncOperation { EventId = pendingEvent.Id, Kind = SyncOperationKind.Create }, ct);
+
+            await vm.TestConnectionCommand.ExecuteAsync(null);
+            Assert.Equal(SettingsStatusKind.Success, vm.StatusKind);
+            Assert.Contains("连接成功", vm.StatusText);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            Assert.Empty(prompts);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("日历『已丢失的日历』已在服务器上恢复，已取消移除", vm.StatusText);
+            var restored = Assert.Single(await fixture.Harness.Store.Calendars.GetAllAsync(ct), c => c.Id == fixture.Missing.Id);
+            Assert.False(restored.IsMissingOnServer);
+            Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(pendingEvent.Id, ct));
+            Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(pendingEvent.Id, ct));
+            var row = Assert.Single(vm.CalendarRows, r => r.Id == fixture.Missing.Id);
+            Assert.False(row.IsMissingOnServer);
+            Assert.True(row.CanEditRemote);
+            Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Save_StagedMissingRemovalWithPendingChanges_RefusesWhenCountsChangeAfterConfirmation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var prompts = new List<string>();
+            var added = false;
+            var addedEventId = Guid.NewGuid();
+            var vm = NewViewModel(fixture, directory, (message, title) =>
+            {
+                prompts.Add(message);
+                if (title == "确认移除日历" && !added)
+                {
+                    added = true;
+                    var extra = new CalendarEvent
+                    {
+                        Id = addedEventId,
+                        CalendarId = fixture.Missing.Id,
+                        Uid = "changed-after-confirm",
+                        Summary = "确认后新增改动",
+                        StartUtc = DateTimeOffset.UtcNow,
+                        EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                        SyncStatus = SyncStatus.NewLocal,
+                        UpdatedAt = DateTimeOffset.UtcNow,
+                    };
+                    fixture.Harness.Store.Events.UpsertAsync(extra, ct).GetAwaiter().GetResult();
+                    fixture.Harness.Store.SyncOperations.EnqueueAsync(
+                        new SyncOperation { EventId = extra.Id, Kind = SyncOperationKind.Create }, ct).GetAwaiter().GetResult();
+                }
+                return true;
+            });
+            await vm.InitializeAsync();
+            var missingRow = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            vm.RemoveCalendarCommand.Execute(missingRow);
+            prompts.Clear();
+
+            var initial = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = fixture.Missing.Id,
+                Uid = "before-confirm",
+                Summary = "确认前既有改动",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await fixture.Harness.Store.Events.UpsertAsync(initial, ct);
+            await fixture.Harness.Store.SyncOperations.EnqueueAsync(
+                new SyncOperation { EventId = initial.Id, Kind = SyncOperationKind.Create }, ct);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            var prompt = Assert.Single(prompts);
+            Assert.Contains("1 条未上传改动", prompt);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("待处理改动已变化，请重新保存并确认", vm.StatusText);
+            Assert.Contains(await fixture.Harness.Store.Calendars.GetAllAsync(ct), c => c.Id == fixture.Missing.Id);
+            Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(initial.Id, ct));
+            Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(addedEventId, ct));
+            Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(initial.Id, ct));
+            Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(addedEventId, ct));
+            Assert.Contains(vm.CalendarRows, r => r.Id == fixture.Missing.Id);
         }
         finally
         {

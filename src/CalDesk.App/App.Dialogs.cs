@@ -261,11 +261,25 @@ public partial class App
         {
             var win = new SettingsWindow();
             DialogChrome.Attach(win);
+            var refresh = () =>
+            {
+                try
+                {
+                    _windows?.Refresh();
+                    NotifyTodoChanged();
+                }
+                catch (Exception ex)
+                {
+                    Diagnostics.StartupLog.Log(ex, "Refreshing after collection change");
+                }
+            };
             var hooks = new CollectionManagementHooks(Store, ClientFactory, () =>
             {
-                _windows?.Refresh();
-                NotifyTodoChanged();
-            }, RefreshTodosAsync);
+                if (Dispatcher.UIThread.CheckAccess())
+                    refresh();
+                else
+                    Dispatcher.UIThread.Post(refresh);
+            }, RefreshTodosAsync, Sync.ApplyConfigurationAsync);
             var vm = new SettingsViewModel(Store, Settings, Credentials, ClientFactory, Sync, ApplyFontSize, ApplyTheme,
                 (message, title) => ConfirmDeletion(win, message, title), hooks);
             vm.EnsureUpdateReady = () =>
