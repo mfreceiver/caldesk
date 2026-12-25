@@ -1,5 +1,7 @@
 # CalDesk
 
+[![Release](https://img.shields.io/github/v/release/mfreceiver/caldesk?display_name=tag&sort=semver)](https://github.com/mfreceiver/caldesk/releases)
+
 一个轻量级、本地优先（local-first）的 **Windows 11 桌面 CalDAV 日历客户端**（基于 Avalonia 12 + .NET 11 + SQLite），以可展开的单一无边框窗口常驻桌面，支持多日历同步、冲突显式解决、托盘常驻与日程提醒。
 
 [待办与日历体验提案](docs/TODO-UX.md)（交互与验收方案）
