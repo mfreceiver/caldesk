@@ -1576,6 +1576,23 @@ public sealed class SettingsCollectionUiTests
             Assert.False(vm.IsDirty);
             Assert.True(vm.ConfirmDiscardChanges());
             Assert.Equal(0, confirmCalls);
+
+            // Picking the same colour with different hex casing (#E31A1C vs #e31a1c) must also stay clean.
+            var ct = TestContext.Current.CancellationToken;
+            var stored = await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct);
+            Assert.NotNull(stored);
+            stored.Color = "#E31A1C";
+            await fixture.Harness.Store.Calendars.UpsertAsync(stored, ct);
+            var vmCase = NewViewModel(fixture, directory, (_, _) => { confirmCalls++; return false; });
+            await vmCase.InitializeAsync();
+            var caseRow = vmCase.CalendarRows.Single(c => c.Id == row.Id);
+            caseRow.Color = "#fb8072";
+            Assert.True(vmCase.IsDirty);
+            caseRow.Color = "#e31a1c";
+            Assert.False(caseRow.HasColorChange);
+            Assert.False(vmCase.IsDirty);
+            Assert.True(vmCase.ConfirmDiscardChanges());
+            Assert.Equal(0, confirmCalls);
         }
         finally
         {

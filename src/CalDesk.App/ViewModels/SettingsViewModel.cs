@@ -323,7 +323,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Add(row.Id.ToString());
             Add(row.DisplayName);
             Add(row.IsSelected ? "1" : "0");
-            Add(row.Color);
+            Add(row.Color?.ToUpperInvariant());
             Add(row.IsEditing ? "1" : "0");
             if (row.IsEditing) Add(row.EditName);
         }
@@ -333,7 +333,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Add(row.Url);
             Add(row.Name);
             Add(row.IsVisible ? "1" : "0");
-            Add(row.Color);
+            Add(row.Color?.ToUpperInvariant());
             Add(row.IsEditing ? "1" : "0");
             if (row.IsEditing) Add(row.EditName);
         }
