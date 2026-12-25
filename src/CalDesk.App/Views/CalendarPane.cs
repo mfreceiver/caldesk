@@ -25,6 +25,7 @@ internal sealed partial class CalendarPane : UserControl
     private long _timelineRestoreVersion;
     private (DateOnly Day, Point Position, ulong Time)? _lastTap;
     private DateTime _lastWheel;
+    internal ContextMenu? ActiveDropMenu { get; private set; }
 
     internal int RenderCount { get; private set; }
     internal int SkippedRenderCount { get; private set; }
@@ -74,6 +75,8 @@ internal sealed partial class CalendarPane : UserControl
         _renderedData = data;
         _renderedActions = actions;
         _motion.Cancel();
+        ActiveDropMenu?.Close();
+        ActiveDropMenu = null;
         RenderCount++;
         var today = DateOnly.FromDateTime(DateTime.Today);
         Content = state.Mode switch
@@ -138,7 +141,7 @@ internal sealed partial class CalendarPane : UserControl
         for (var i = 0; i < 42; i++)
         {
             var day = start.AddDays(i);
-            days.Children.Add(DayCell(day, state, data, actions, days, today, Highlight));
+            days.Children.Add(DayCell(day, state, data, actions, days, today, Highlight, ShowDropActionMenu));
         }
         DateOnly? anchorDay = null;
         days.PointerCaptureLost += (_, _) => anchorDay = null;
@@ -189,7 +192,7 @@ internal sealed partial class CalendarPane : UserControl
     }
 
     private static Control DayCell(DateOnly day, WorkspaceState state, WorkspaceData data, WorkspaceActions actions,
-        UniformGrid days, DateOnly today, Action<DateOnly?> highlight)
+        UniformGrid days, DateOnly today, Action<DateOnly?> highlight, DropMenuPresenter showMenu)
     {
         var isToday = day == today;
         var isSelected = day == state.Selected;
@@ -248,8 +251,10 @@ internal sealed partial class CalendarPane : UserControl
             WorkspaceColor.Paint(button, item, data);
             ToolTip.SetTip(button, item.TooltipText);
             button.Click += (_, _) => actions.EditEvent(item.EventId);
-            EnableDrag(button, days, p => MonthTarget(p, days, state.Start), day, target => actions.MoveEvent(item, target),
-                () => actions.EditEvent(item.EventId), highlight);
+            EnableDrag(button, days, p => MonthTarget(p, days, state.Start), day,
+                target => actions.MoveEvent(item, target, null),
+                target => actions.CopyEvent(item, target, null),
+                () => actions.EditEvent(item.EventId), highlight, showMenu);
             stack.AddRow(button, item.Summary);
         }
         border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(isToday ? "TodayBorderBrush" : isSelected ? "AccentBrush" : "BorderBrush"));
@@ -363,10 +368,70 @@ internal sealed partial class CalendarPane : UserControl
         return null;
     }
 
+    private static bool MovedEnough(Point origin, Point current)
+        => Math.Abs(current.X - origin.X) >= 5 || Math.Abs(current.Y - origin.Y) >= 5;
+
+    private void ShowDropActionMenu(
+        Control surface,
+        Point point,
+        Action clearHighlight,
+        Action onMove,
+        Action onCopy)
+    {
+        ActiveDropMenu?.Close();
+        var decided = false;
+        var moveItem = new MenuItem { Header = "移动事件" };
+        Avalonia.Automation.AutomationProperties.SetAutomationId(moveItem, "DropActionMove");
+        moveItem.Click += (_, _) =>
+        {
+            if (decided) return;
+            decided = true;
+            clearHighlight();
+            onMove();
+        };
+        var copyItem = new MenuItem { Header = "复制事件" };
+        Avalonia.Automation.AutomationProperties.SetAutomationId(copyItem, "DropActionCopy");
+        copyItem.Click += (_, _) =>
+        {
+            if (decided) return;
+            decided = true;
+            clearHighlight();
+            onCopy();
+        };
+        var cancelItem = new MenuItem { Header = "取消" };
+        Avalonia.Automation.AutomationProperties.SetAutomationId(cancelItem, "DropActionCancel");
+        cancelItem.Click += (_, _) =>
+        {
+            if (decided) return;
+            decided = true;
+            clearHighlight();
+        };
+        var menu = new ContextMenu
+        {
+            Tag = "drop-action-menu",
+            PlacementTarget = surface,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+            PlacementRect = new Rect(point, new Size(1, 1)),
+            Items = { moveItem, copyItem, new Separator(), cancelItem }
+        };
+        ActiveDropMenu = menu;
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(ActiveDropMenu, menu))
+                ActiveDropMenu = null;
+            clearHighlight();
+        };
+        menu.Open(surface);
+    }
+
+    private delegate void DropMenuPresenter(Control surface, Point point, Action clearHighlight, Action onMove, Action onCopy);
+
     private static void EnableDrag(Control control, Control surface, Func<Point, DateOnly?> hit, DateOnly source,
-        Action<DateOnly> drop, Action? click = null, Action<DateOnly?>? highlight = null)
+        Action<DateOnly> move, Action<DateOnly> copy, Action? click = null, Action<DateOnly?>? highlight = null,
+        DropMenuPresenter? showMenu = null)
     {
         Point? origin = null;
+        var menuOpen = false;
         control.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
             if (!e.GetCurrentPoint(control).Properties.IsLeftButtonPressed) return;
@@ -374,11 +439,13 @@ internal sealed partial class CalendarPane : UserControl
             e.Pointer.Capture(control);
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        control.PointerCaptureLost += (_, _) => { origin = null; highlight?.Invoke(null); };
+        control.PointerCaptureLost += (_, _) => { origin = null; if (!menuOpen) highlight?.Invoke(null); };
         control.PointerMoved += (_, e) =>
         {
-            if (origin is null) return;
-            var target = hit(e.GetPosition(surface));
+            if (origin is not { } initial) return;
+            var point = e.GetPosition(surface);
+            if (!MovedEnough(initial, point)) { highlight?.Invoke(null); return; }
+            var target = hit(point);
             highlight?.Invoke(target != source ? target : null);
         };
         control.PointerReleased += (_, e) =>
@@ -387,17 +454,106 @@ internal sealed partial class CalendarPane : UserControl
             origin = null;
             var point = e.GetPosition(surface);
             e.Pointer.Capture(null);
-            highlight?.Invoke(null);
             // Pointer capture also delivers releases over clipped rows outside the viewport.
             if (surface.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
-                !new Rect(viewport.Bounds.Size).Contains(e.GetPosition(viewport))) return;
-            if (Math.Abs(point.X - initial.X) < 5 && Math.Abs(point.Y - initial.Y) < 5) click?.Invoke();
-            else if (hit(point) is { } target && target != source) drop(target);
+                !new Rect(viewport.Bounds.Size).Contains(e.GetPosition(viewport)))
+            {
+                highlight?.Invoke(null);
+                return;
+            }
+            if (!MovedEnough(initial, point))
+            {
+                highlight?.Invoke(null);
+                click?.Invoke();
+            }
+            else if (hit(point) is { } target && target != source && showMenu is not null)
+            {
+                menuOpen = true;
+                highlight?.Invoke(target);
+                showMenu(surface, point,
+                    () => { menuOpen = false; highlight?.Invoke(null); },
+                    () => move(target),
+                    () => copy(target));
+            }
+            else
+            {
+                highlight?.Invoke(null);
+            }
+            e.Handled = true;
+        };
+    }
+
+    private static void EnableTimedDrag(
+        Control control,
+        Control surface,
+        Func<Point, double, (DateOnly Day, TimeOnly Time)?> hit,
+        DateOnly sourceDay,
+        TimeOnly sourceTime,
+        Action<DateOnly, TimeOnly> move,
+        Action<DateOnly, TimeOnly> copy,
+        Action click,
+        Action<DateOnly?, TimeOnly?> highlight,
+        DropMenuPresenter showMenu)
+    {
+        Point? origin = null;
+        double grabOffsetY = 0;
+        var menuOpen = false;
+        control.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(control).Properties.IsLeftButtonPressed) return;
+            origin = e.GetPosition(surface);
+            grabOffsetY = e.GetPosition(control).Y;
+            e.Pointer.Capture(control);
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        control.PointerCaptureLost += (_, _) => { origin = null; if (!menuOpen) highlight(null, null); };
+        control.PointerMoved += (_, e) =>
+        {
+            if (origin is not { } initial) return;
+            var point = e.GetPosition(surface);
+            if (!MovedEnough(initial, point)) { highlight(null, null); return; }
+            if (hit(point, grabOffsetY) is { } target && (target.Day != sourceDay || target.Time != sourceTime))
+                highlight(target.Day, target.Time);
+            else
+                highlight(null, null);
+        };
+        control.PointerReleased += (_, e) =>
+        {
+            if (origin is not { } initial) return;
+            origin = null;
+            var point = e.GetPosition(surface);
+            e.Pointer.Capture(null);
+            // Pointer capture also delivers releases over clipped rows outside the viewport.
+            if (surface.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
+                !new Rect(viewport.Bounds.Size).Contains(e.GetPosition(viewport)))
+            {
+                highlight(null, null);
+                return;
+            }
+            if (!MovedEnough(initial, point))
+            {
+                highlight(null, null);
+                click();
+            }
+            else if (hit(point, grabOffsetY) is { } target && (target.Day != sourceDay || target.Time != sourceTime))
+            {
+                menuOpen = true;
+                highlight(target.Day, target.Time);
+                showMenu(surface, point,
+                    () => { menuOpen = false; highlight(null, null); },
+                    () => move(target.Day, target.Time),
+                    () => copy(target.Day, target.Time));
+            }
+            else
+            {
+                highlight(null, null);
+            }
             e.Handled = true;
         };
     }
 
     internal const double TimelineHourPitch = 64;
+    internal const int TimelineSnapMinutes = 15;
     private const double TimelineHourHeight = TimelineHourPitch;
     internal const double TimelineLaneMinWidth = 120;
     private const double TimelineEventInset = 2;
@@ -406,6 +562,28 @@ internal sealed partial class CalendarPane : UserControl
     internal const double TimelineDefaultScrollHour = 8;
     internal const double TimelineEarliestScrollHour = 7;
     internal const double TimelineLatestScrollHour = 20;
+
+    internal static TimeOnly SnapTimelineTime(double offsetY, double hourPitch = TimelineHourPitch, int snapMinutes = TimelineSnapMinutes)
+    {
+        var step = Math.Max(1, snapMinutes);
+        var maxMinutes = 24 * 60 - step;
+        if (!double.IsFinite(offsetY) || !double.IsFinite(hourPitch) || hourPitch <= 0)
+            return TimeOnly.MinValue;
+        var rawMinutes = offsetY / hourPitch * 60d;
+        var snapped = (int)Math.Round(rawMinutes / step, MidpointRounding.AwayFromZero) * step;
+        var clamped = Math.Clamp(snapped, 0, Math.Max(0, maxMinutes));
+        return new TimeOnly(clamped / 60, clamped % 60);
+    }
+
+    internal static double TimelineTimeOffset(TimeOnly time, double hourPitch = TimelineHourPitch)
+        => (time.Hour * 60 + time.Minute) * hourPitch / 60d;
+
+    internal static TimeOnly EventSliceStartTime(DateOnly day, OccurrenceItem item)
+    {
+        var start = item.StartUtc.ToLocalTime().DateTime;
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        return start <= midnight ? TimeOnly.MinValue : TimeOnly.FromDateTime(start);
+    }
 
     internal readonly record struct TimelineSlot(double Left, double Width);
 
@@ -457,6 +635,7 @@ internal sealed partial class CalendarPane : UserControl
         columns.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(58)));
         var dates = new List<DateOnly>();
         var headers = new List<Button>();
+        var timelines = new List<Canvas>();
         var selectedFlags = new List<bool>();
         var todayFlags = new List<bool>();
         var hasAllDay = false;
@@ -546,6 +725,55 @@ internal sealed partial class CalendarPane : UserControl
             dropHighlight.IsVisible = false;
         }
 
+        var slotLabel = new TextBlock
+        {
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6, 2),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        slotLabel.Bind(TextBlock.FontSizeProperty, slotLabel.GetResourceObservable("FontBody"));
+        slotLabel.Bind(TextBlock.ForegroundProperty, slotLabel.GetResourceObservable("AccentTextBrush"));
+        var slotHighlight = new Border
+        {
+            Child = slotLabel,
+            IsVisible = false,
+            IsHitTestVisible = false,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Opacity = 0.92,
+            Tag = "drop-time-highlight"
+        };
+        slotHighlight.Bind(Border.BackgroundProperty, slotHighlight.GetResourceObservable("AccentSoftBrush"));
+        slotHighlight.Bind(Border.BorderBrushProperty, slotHighlight.GetResourceObservable("AccentBrush"));
+        Grid.SetColumn(slotHighlight, 1);
+        Grid.SetRow(slotHighlight, 2);
+        Grid.SetRowSpan(slotHighlight, 24);
+        void HighlightTime(DateOnly? targetDay, TimeOnly? targetTime, double height, TimeSpan duration)
+        {
+            if (targetDay is not { } date || targetTime is not { } startTime)
+            {
+                slotHighlight.IsVisible = false;
+                return;
+            }
+            var index = dates.IndexOf(date);
+            if (index < 0)
+            {
+                slotHighlight.IsVisible = false;
+                return;
+            }
+            var top = Math.Clamp(TimelineTimeOffset(startTime), 0, 24 * TimelineHourHeight - 24);
+            var slotHeight = Math.Min(24 * TimelineHourHeight - top, Math.Max(24, height));
+            var end = DateTime.Today.Add(startTime.ToTimeSpan()).Add(duration > TimeSpan.Zero ? duration : TimeSpan.FromMinutes(30));
+            slotLabel.Text = $"{startTime:HH:mm} – {end:HH:mm}";
+            Grid.SetColumn(slotHighlight, index + 1);
+            slotHighlight.Margin = new Thickness(TimelineEventInset, top, TimelineEventInset, 0);
+            slotHighlight.Height = slotHeight;
+            slotHighlight.IsVisible = true;
+        }
+
         for (var hour = 0; hour < 24; hour++)
         {
             var label = new TextBlock
@@ -586,6 +814,7 @@ internal sealed partial class CalendarPane : UserControl
             Grid.SetRow(timeline, 2);
             Grid.SetRowSpan(timeline, 24);
             columns.Children.Add(timeline);
+            timelines.Add(timeline);
             if (state.IncludeEvents && data.Days.TryGetValue(day, out var events))
             {
                 List<OccurrenceItem>? timed = null;
@@ -594,8 +823,10 @@ internal sealed partial class CalendarPane : UserControl
                     if (item.IsAllDay)
                     {
                         var button = EventButton(item, actions, data);
-                        EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(item, target),
-                            () => actions.EditEvent(item.EventId), Highlight);
+                        EnableDrag(button, columns, Hit, day,
+                            target => actions.MoveEvent(item, target, null),
+                            target => actions.CopyEvent(item, target, null),
+                            () => actions.EditEvent(item.EventId), Highlight, ShowDropActionMenu);
                         allDay.Children.Add(button);
                     }
                     else (timed ??= new List<OccurrenceItem>()).Add(item);
@@ -615,9 +846,17 @@ internal sealed partial class CalendarPane : UserControl
                     var placed = new List<(Button Button, int Lane)>(placements.Count);
                     foreach (var placement in placements)
                     {
-                        var button = EventButton(placement.Item, actions, data);
-                        EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(placement.Item, target),
-                            () => actions.EditEvent(placement.Item.EventId), Highlight);
+                        var movedItem = placement.Item;
+                        var sourceTime = EventSliceStartTime(day, movedItem);
+                        var duration = movedItem.EndUtc - movedItem.StartUtc;
+                        var previewHeight = placement.Height;
+                        var button = EventButton(movedItem, actions, data);
+                        EnableTimedDrag(button, columns, HitTimed, day, sourceTime,
+                            (targetDay, targetTime) => actions.MoveEvent(movedItem, targetDay, targetTime),
+                            (targetDay, targetTime) => actions.CopyEvent(movedItem, targetDay, targetTime),
+                            () => actions.EditEvent(movedItem.EventId),
+                            (targetDay, targetTime) => HighlightTime(targetDay, targetTime, previewHeight, duration),
+                            ShowDropActionMenu);
                         var slot = ComputeTimelineSlot(timeline.MinWidth, placement.Lane, maxLane);
                         button.Width = slot.Width;
                         button.Height = placement.Height;
@@ -643,6 +882,7 @@ internal sealed partial class CalendarPane : UserControl
                 }
             }
         }
+        columns.Children.Add(slotHighlight);
         DateOnly? Hit(Point point)
         {
             if (columns.Bounds.Height <= 0) return null;
@@ -654,6 +894,22 @@ internal sealed partial class CalendarPane : UserControl
                 if (point.X >= origin.X && point.X <= origin.X + header.Bounds.Width &&
                     point.Y >= 0 && point.Y <= columns.Bounds.Height)
                     return dates[i];
+            }
+            return null;
+        }
+        (DateOnly Day, TimeOnly Time)? HitTimed(Point point, double grabOffsetY)
+        {
+            if (columns.Bounds.Height <= 0) return null;
+            for (var i = 0; i < headers.Count; i++)
+            {
+                var header = headers[i];
+                if (header.Bounds.Width <= 0) continue;
+                if (header.TranslatePoint(new Point(), columns) is not { } origin) continue;
+                if (point.X < origin.X || point.X > origin.X + header.Bounds.Width) continue;
+                var timeline = timelines[i];
+                if (timeline.TranslatePoint(new Point(), columns) is not { } timelineOrigin) return null;
+                var snapped = SnapTimelineTime(point.Y - timelineOrigin.Y - grabOffsetY);
+                return (dates[i], snapped);
             }
             return null;
         }

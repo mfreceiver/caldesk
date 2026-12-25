@@ -78,7 +78,7 @@ public partial class App
                     return latest?.UpdatedAt == existing.UpdatedAt && CanMoveEvent(latest,
                         currentCalendars, move.Item, out _) && currentCalendars.Any(c =>
                             c.Id == vm.SelectedCalendar?.Id && !c.IsReadOnly && !c.IsMissingOnServer);
-                });
+                }, move.TargetTime);
         }
         else
             vm.InitializeForCreate(date ?? DateOnly.FromDateTime(DateTime.Today), defaultCalendar);

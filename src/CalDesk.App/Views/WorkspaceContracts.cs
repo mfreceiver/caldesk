@@ -21,7 +21,8 @@ internal sealed record WorkspaceData(IReadOnlyDictionary<DateOnly, IReadOnlyList
 internal sealed record WorkspaceActions(TodoSession Session, Action<DateOnly?> AddEvent, Action<DateOnly?> AddTodo,
     Action<Guid> EditEvent, Action<TodoCalendarIdentity> EditTodo, Action Sync)
 {
-    public Action<OccurrenceItem, DateOnly> MoveEvent { get; init; } = (_, _) => { };
+    public Action<OccurrenceItem, DateOnly, TimeOnly?> MoveEvent { get; init; } = (_, _, _) => { };
+    public Action<OccurrenceItem, DateOnly, TimeOnly?> CopyEvent { get; init; } = (_, _, _) => { };
     public Action Refresh { get; init; } = () => { };
     public Action<DateOnly> Select { get; init; } = _ => { };
     public Action<DateOnly, DateOnly> Range { get; init; } = (_, _) => { };

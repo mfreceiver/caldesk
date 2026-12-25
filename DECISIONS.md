@@ -110,3 +110,8 @@
 - 发现阶段保留既有「本地非空颜色优先」，创建或 `PROPPATCH` 推送成功后改用 `CalendarDiscovery.ApplyPushedMetadata` 按服务端确认值回写（含清空颜色）；元数据回读失败时回退请求/本地已知元数据，避免误报失败。
 - 「待办 → 日程」转换采用非破坏性预填快照，保留原待办由用户决定是否删除；`TodoEditorWindow` 保存错误改用窗内横幅，不再覆盖窗口标题。
 - 动效仅作用于 `Opacity` / `RenderTransform` 与模板单层控件，保持 R7 全不透明表面、零重阴影；待办清单本地配色与顺序偏好通过向后兼容的 `TodoPreferences` 持久化，不修改数据库 schema v5。
+
+### 2026-12-25 日程拖拽动作菜单与 APCA 字体对比度
+
+- `WorkspaceColor.Ink` 由 WCAG 2.x 相对亮度比切换为 APCA-W3 感知对比度（`|Lc|`），修复 `#33A02C` 等饱和中间调误选黑字的问题（同时保留 `RelativeLuminance` / `ContrastRatio` 供主题 AA 校验）。
+- 完整版月、周、日视图的普通日程拖拽支持改日期（月/周全天）和 15 分钟吸附改日期+时间（周/日定时，含时间槽预览与抓取偏移保留）。松手后在落点弹出三选一菜单（移动事件 / 复制事件 / 取消）：移动直接经 `UpdateIfCurrentAsync` 原子落库（保留事务内版本/权限/非重复校验），复制生成新 ID/UID 与干净的 `NewLocal` 记录经 `CreateAsync` 写入，取消或关闭菜单不改数据。

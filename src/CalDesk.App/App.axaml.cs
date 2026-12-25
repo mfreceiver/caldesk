@@ -103,7 +103,7 @@ public partial class App : Application
                 date => _ = StartupLog.ObserveAsync(OpenQuickAddAsync(date, null, true), "Opening new task"),
                 OpenEventEditor, OpenTodoDetails,
                 () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"))
-            { MoveEvent = MoveWorkspaceEvent };
+            { MoveEvent = MoveWorkspaceEvent, CopyEvent = CopyWorkspaceEvent };
             var workspace = new WorkspaceView(reader, actions);
             _windows = new WorkspaceWindowCoordinator(_settingsSvc, workspace, () => _dayChangeWatcher?.CheckNow(),
                 OpenSyncStatus,

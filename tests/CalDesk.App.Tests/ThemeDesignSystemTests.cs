@@ -152,18 +152,38 @@ public sealed class ThemeDesignSystemTests
         Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF000000")));
         Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF000080")));
 
-        foreach (var hex in new[]
-                 {
-                     "#FF000000", "#FFFFFFFF", "#FFFF0000", "#FF00FF00", "#FF0000FF", "#FFFFFF00", "#FF00FFFF",
-                     "#FFFF00FF", "#FF777777", "#FF808080", "#FF2563EB", "#FF1565C0", "#FF2E7D32", "#FF6A1B9A",
-                 })
+        // Perceptual (APCA) contrast picks white on mid-tone saturated colours where WCAG 2.x
+        // famously mis-picks black (including #33A02C green from the user report).
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF33A02C")));
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FFBC80BD")));
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF808080")));
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FFFF0000")));
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF16A34A")));
+        Assert.Same(Brushes.White, WorkspaceColor.Ink(Color.Parse("#FF4CAF50")));
+        Assert.Same(Brushes.Black, WorkspaceColor.Ink(Color.Parse("#FFFF7F00")));
+        Assert.Same(Brushes.Black, WorkspaceColor.Ink(Color.Parse("#FFFDB462")));
+        Assert.Same(Brushes.Black, WorkspaceColor.Ink(Color.Parse("#FFB3DE69")));
+        Assert.Same(Brushes.Black, WorkspaceColor.Ink(Color.Parse("#FF8DD3C7")));
+
+        var samples = CalDesk.Core.Services.CalendarPalette.Presets.Concat(new[]
+        {
+            "#000000", "#FFFFFF", "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF",
+            "#FF00FF", "#777777", "#808080", "#2563EB", "#1565C0", "#2E7D32", "#6A1B9A",
+        });
+        foreach (var hex in samples)
         {
             var color = Color.Parse(hex);
             var ink = WorkspaceColor.Ink(color) is ISolidColorBrush b ? b.Color : Brushes.Black.Color;
-            var ratio = WorkspaceColor.ContrastRatio(color, ink);
-            Assert.True(ratio >= 4.5, $"{hex}: chosen ink contrast {ratio:F2} below AA");
+            var lc = Math.Abs(WorkspaceColor.ApcaContrast(ink, color));
+            var other = ink == Colors.Black ? Colors.White : Colors.Black;
+            var otherLc = Math.Abs(WorkspaceColor.ApcaContrast(other, color));
+            Assert.True(lc >= otherLc, $"{hex}: chosen ink |Lc| {lc:F1} < alternative {otherLc:F1}");
+            Assert.True(lc >= 54.0, $"{hex}: chosen ink APCA |Lc| {lc:F1} below floor");
         }
 
+        Assert.True(WorkspaceColor.ApcaContrast(Colors.Black, Colors.White) > 100);
+        Assert.True(WorkspaceColor.ApcaContrast(Colors.White, Colors.Black) < -100);
+        Assert.Equal(0, WorkspaceColor.ApcaContrast(Colors.White, Colors.White));
         Assert.Equal(21, WorkspaceColor.ContrastRatio(Colors.White, Colors.Black), 3);
         Assert.Equal(1, WorkspaceColor.ContrastRatio(Colors.White, Colors.White), 3);
     }

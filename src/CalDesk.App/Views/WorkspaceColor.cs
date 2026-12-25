@@ -10,10 +10,10 @@ namespace CalDesk.App.Views;
 
 /// <summary>
 /// Calendar/list colours shared by the workspace views. Event fills stay opaque; text on top picks
-/// the higher-contrast of black/white (WCAG relative luminance), and soft tints are alpha-blended
-/// into the current surface so both Light and Dark themes keep the same readable hue family.
-/// Brush instances are cached: agenda rows re-bind on every refresh and immutable brushes are cheap
-/// to share.
+/// the higher-contrast of black/white using APCA (WCAG 3.0 perceptual contrast), and soft tints
+/// are alpha-blended into the current surface so both Light and Dark themes keep the same readable
+/// hue family. Brush instances are cached: agenda rows re-bind on every refresh and immutable
+/// brushes are cheap to share.
 /// </summary>
 internal static class WorkspaceColor
 {
@@ -81,12 +81,47 @@ internal static class WorkspaceColor
     }
 
     /// <summary>
-    /// Picks black or white ink, whichever has the higher WCAG contrast ratio against
-    /// <paramref name="c"/>. One of the two is always at least 4.58:1 for sRGB colours, so text on
-    /// arbitrary calendar colours stays AA-readable — including in grayscale/色弱 viewing.
+    /// Picks black or white ink, whichever has the higher APCA perceptual contrast (|Lc|) against
+    /// <paramref name="c"/>. Unlike WCAG 2.x relative luminance (which over-favours black on
+    /// saturated mid-tones like green #33A02C, magenta #BC80BD, and mid-gray #808080), APCA tracks
+    /// perceived legibility for small/CJK strokes and guarantees |Lc| ≥ ~54.5 across sRGB.
     /// </summary>
     public static IBrush Ink(Color c)
-        => ContrastRatio(c, Colors.Black) >= ContrastRatio(c, Colors.White) ? Brushes.Black : Brushes.White;
+        => Math.Abs(ApcaContrast(Colors.Black, c)) >= Math.Abs(ApcaContrast(Colors.White, c))
+            ? Brushes.Black
+            : Brushes.White;
+
+    /// <summary>
+    /// APCA-W3 (0.0.98G-4g) lightness contrast (Lc) of <paramref name="text"/> against
+    /// <paramref name="background"/>. Positive values indicate dark-on-light polarity; negative
+    /// values indicate light-on-dark polarity. Range is roughly -108..+106.
+    /// </summary>
+    public static double ApcaContrast(Color text, Color background)
+    {
+        static double ScreenLuminance(Color c)
+            => 0.2126729 * Math.Pow(c.R / 255d, 2.4)
+               + 0.7151522 * Math.Pow(c.G / 255d, 2.4)
+               + 0.0721750 * Math.Pow(c.B / 255d, 2.4);
+
+        static double ClampBlack(double y)
+            => y < 0.022 ? y + Math.Pow(0.022 - y, 1.414) : y;
+
+        var yt = ClampBlack(ScreenLuminance(text));
+        var yb = ClampBlack(ScreenLuminance(background));
+        if (Math.Abs(yb - yt) < 0.0005)
+            return 0d;
+
+        if (yb > yt)
+        {
+            var sapc = (Math.Pow(yb, 0.56) - Math.Pow(yt, 0.57)) * 1.14;
+            return sapc < 0.1 ? 0d : (sapc - 0.027) * 100d;
+        }
+        else
+        {
+            var sapc = (Math.Pow(yb, 0.65) - Math.Pow(yt, 0.62)) * 1.14;
+            return sapc > -0.1 ? 0d : (sapc + 0.027) * 100d;
+        }
+    }
 
     /// <summary>WCAG 2.x relative luminance (sRGB linearised).</summary>
     public static double RelativeLuminance(Color c)

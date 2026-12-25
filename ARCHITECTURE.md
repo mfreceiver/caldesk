@@ -68,7 +68,7 @@ CalDesk.Core    ──▶ （无任何项目或外部包依赖）
 
 - 生产入口由 App 创建一个 `WorkspaceWindow`。精简、综合共用窗口句柄和 `WorkspaceView`，通过 `WorkspaceWindowCoordinator` 管理位置、屏幕变化、显示模式、托盘和退出。前文的周月双窗协调器仅描述旧版本及其兼容测试。桌面置底的精简窗不抢焦点，用户主动展开时临时转为普通可激活窗口，收起恢复。
 - `WorkspaceNavigation` 分开保存滚动议程和综合规划日期。`WorkspaceReader` 从仓储读取本地区间，复用 `CalendarViewService` 展开日程，通过 `TodoSession` 将相同版本的正文、截止时间、标识和编辑回调组合为任务行。读取不触发网络。同步和写入通知重新读取缓存，导航取消旧请求，未加载的新日期禁止沿旧列表写入。
-- `CalendarPane` 呈现月、周、日、季度和年。`AgendaPane` 被精简列表、综合列表、待办和选中日侧栏复用。控件通过 App 提供的回调编辑，保留冲突处理和草稿恢复。日程改期先打开编辑器，确认保存后由 Core 的 `EventService.UpdateIfCurrentAsync` 在同一事务内校验旧版本及日历写权限、保存并写入 outbox。校验回调使用相同事务的仓储。待办改期由 CalDav 的 `TodoItem.MoveDue` 保留原时间与时区，仍由原修订号约束写入。
+- `CalendarPane` 呈现月、周、日、季度和年。`AgendaPane` 被精简列表、综合列表、待办和选中日侧栏复用。控件通过 App 提供的回调编辑，保留冲突处理和草稿恢复。月/周/日拖动普通日程支持日期（月/周全天）与 15 分钟吸附的日期+时间（周/日定时），松手后弹出「移动事件 / 复制事件 / 取消」菜单：移动由 Core 的 `EventService.UpdateIfCurrentAsync` 在同一事务内校验旧版本、日历写权限与非重复后直接保存并写入 outbox；复制生成新 ID/UID 并经 `EventService.CreateAsync` 写入本地队列；重复系列、冲突与只读日历仍受保护。待办改期由 CalDav 的 `TodoItem.MoveDue` 保留原时间与时区，仍由原修订号约束写入。
 
 ### 工作区待办栏与最小化
 

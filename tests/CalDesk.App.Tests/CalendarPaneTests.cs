@@ -69,15 +69,42 @@ public sealed class CalendarDropRegressionTests
 
 public sealed class CalendarPointerRegressionTests
 {
+    [Fact]
+    public void SnapTimelineTime_SnapsToQuarterHoursAndClamps()
+    {
+        Assert.Equal(new TimeOnly(0, 0), CalendarPane.SnapTimelineTime(-50));
+        Assert.Equal(new TimeOnly(0, 0), CalendarPane.SnapTimelineTime(double.NaN));
+        Assert.Equal(new TimeOnly(0, 0), CalendarPane.SnapTimelineTime(0));
+        Assert.Equal(new TimeOnly(0, 15), CalendarPane.SnapTimelineTime(CalendarPane.TimelineHourPitch * 0.25));
+        Assert.Equal(new TimeOnly(1, 30), CalendarPane.SnapTimelineTime(CalendarPane.TimelineHourPitch * 1.5));
+        Assert.Equal(new TimeOnly(23, 45), CalendarPane.SnapTimelineTime(CalendarPane.TimelineHourPitch * 30));
+    }
+
     [AvaloniaFact]
-    public void WeekTimeline_DragMovesEventAndClickStillEdits()
+    public void WeekTimeline_DragMovesEventDateAndTimeAndClickStillEdits()
     {
         var day = new DateOnly(2026, 12, 21);
-        var item = new OccurrenceItem { EventId = Guid.NewGuid(), Summary = "Drag me", TimeLabel = "", TimeRangeLabel = "", StartUtc = new DateTimeOffset(2026, 12, 21, 1, 0, 0, TimeSpan.Zero), EndUtc = new DateTimeOffset(2026, 12, 21, 2, 0, 0, TimeSpan.Zero) };
+        var startLocal = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)));
+        var item = new OccurrenceItem
+        {
+            EventId = Guid.NewGuid(),
+            Summary = "Drag me",
+            TimeLabel = "09:00",
+            TimeRangeLabel = "09:00–10:00",
+            StartUtc = startLocal.ToUniversalTime(),
+            EndUtc = startLocal.AddHours(1).ToUniversalTime()
+        };
         var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>> { [day] = [item] }, [], [], [], new Dictionary<Guid, string>());
-        DateOnly? moved = null;
+        DateOnly? movedDate = null;
+        TimeOnly? movedTime = null;
+        DateOnly? copiedDate = null;
+        TimeOnly? copiedTime = null;
         Guid? edited = null;
-        var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, id => edited = id, _ => { }, () => { }) { MoveEvent = (_, date) => moved = date };
+        var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, id => edited = id, _ => { }, () => { })
+        {
+            MoveEvent = (_, date, time) => { movedDate = date; movedTime = time; },
+            CopyEvent = (_, date, time) => { copiedDate = date; copiedTime = time; }
+        };
         var pane = new CalendarPane();
         pane.Render(new WorkspaceState(WorkspaceMode.Week, day, day, day.AddDays(1)), data, actions);
         var window = new Window { Width = 700, Height = 500, Content = pane };
@@ -87,20 +114,187 @@ public sealed class CalendarPointerRegressionTests
             var grid = (Grid)((ScrollViewer)pane.Content!).Content!;
             var button = grid.Children.OfType<Canvas>().First().Children.OfType<Button>().Single();
             var headers = grid.Children.OfType<Button>().ToArray();
+            var slotHighlight = grid.Children.OfType<Border>().Single(b => Equals(b.Tag, "drop-time-highlight"));
             var scroll = (ScrollViewer)pane.Content!;
             scroll.Offset = new Vector(0, Math.Max(0, Canvas.GetTop(button) - 64));
             window.UpdateLayout();
-            var from = button.TranslatePoint(new Avalonia.Point(5, 5), window)!.Value;
-            var to = new Point(headers[1].TranslatePoint(new Point(15, 10), window)!.Value.X, from.Y);
+            var from = button.TranslatePoint(new Avalonia.Point(5, 10), window)!.Value;
+            var toSameTimeNextDay = new Point(headers[1].TranslatePoint(new Point(15, 10), window)!.Value.X, from.Y);
+            Assert.True(new Rect(window.ClientSize).Contains(from));
+            Assert.True(new Rect(window.ClientSize).Contains(toSameTimeNextDay));
+            var outside = new Point(toSameTimeNextDay.X, window.ClientSize.Height + 20);
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(outside); window.MouseUp(outside, Avalonia.Input.MouseButton.Left);
+            Assert.Null(movedDate);
+            Assert.Null(copiedDate);
+            Assert.Null(edited);
+            Assert.Null(pane.ActiveDropMenu);
+            Assert.False(slotHighlight.IsVisible);
+
+            // Drag to next day and down by 1.5 hours (96 DIP) → day+1 at 10:30, then choose 移动事件.
+            var toLaterNextDay = new Point(toSameTimeNextDay.X, from.Y + CalendarPane.TimelineHourPitch * 1.5);
+            Assert.True(new Rect(window.ClientSize).Contains(toLaterNextDay));
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(toLaterNextDay);
+            Assert.True(slotHighlight.IsVisible);
+            Assert.Equal("10:30 – 11:30", Assert.IsType<TextBlock>(slotHighlight.Child).Text);
+            window.MouseUp(toLaterNextDay, Avalonia.Input.MouseButton.Left);
+            var menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            Assert.True(slotHighlight.IsVisible);
+            Assert.Equal(["移动事件", "复制事件", "取消"], menu.Items.OfType<MenuItem>().Select(m => m.Header?.ToString() ?? string.Empty).ToArray());
+            Assert.Null(movedDate);
+            Assert.Null(copiedDate);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "移动事件")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.False(slotHighlight.IsVisible);
+            Assert.Equal(day.AddDays(1), movedDate);
+            Assert.Equal(new TimeOnly(10, 30), movedTime);
+            Assert.Null(copiedDate);
+            Assert.Null(edited);
+
+            // Drag again and choose 复制事件.
+            movedDate = null; movedTime = null;
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(toLaterNextDay);
+            window.MouseUp(toLaterNextDay, Avalonia.Input.MouseButton.Left);
+            menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "复制事件")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.Null(movedDate);
+            Assert.Equal(day.AddDays(1), copiedDate);
+            Assert.Equal(new TimeOnly(10, 30), copiedTime);
+            Assert.False(slotHighlight.IsVisible);
+
+            // Drag again and choose 取消.
+            copiedDate = null; copiedTime = null;
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(toLaterNextDay);
+            window.MouseUp(toLaterNextDay, Avalonia.Input.MouseButton.Left);
+            menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "取消")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.Null(movedDate);
+            Assert.Null(copiedDate);
+            Assert.False(slotHighlight.IsVisible);
+
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseUp(from, Avalonia.Input.MouseButton.Left);
+            Assert.Equal(item.EventId, edited);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void DayTimeline_DragMovesEventTimeAndClickStillEdits()
+    {
+        var day = new DateOnly(2026, 12, 23);
+        var startLocal = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)));
+        var item = new OccurrenceItem
+        {
+            EventId = Guid.NewGuid(),
+            Summary = "Day drag",
+            TimeLabel = "09:00",
+            TimeRangeLabel = "09:00–10:00",
+            StartUtc = startLocal.ToUniversalTime(),
+            EndUtc = startLocal.AddHours(1).ToUniversalTime()
+        };
+        var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>> { [day] = [item] }, [], [], [], new Dictionary<Guid, string>());
+        DateOnly? movedDate = null;
+        TimeOnly? movedTime = null;
+        Guid? edited = null;
+        var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, id => edited = id, _ => { }, () => { })
+        {
+            MoveEvent = (_, date, time) => { movedDate = date; movedTime = time; }
+        };
+        var pane = new CalendarPane();
+        pane.Render(new WorkspaceState(WorkspaceMode.Day, day, day, day), data, actions);
+        var window = new Window { Width = 600, Height = 500, Content = pane };
+        window.Show();
+        try
+        {
+            var grid = (Grid)((ScrollViewer)pane.Content!).Content!;
+            var button = grid.Children.OfType<Canvas>().Single().Children.OfType<Button>().Single();
+            var slotHighlight = grid.Children.OfType<Border>().Single(b => Equals(b.Tag, "drop-time-highlight"));
+            var scroll = (ScrollViewer)pane.Content!;
+            scroll.Offset = new Vector(0, Math.Max(0, Canvas.GetTop(button) - 64));
+            window.UpdateLayout();
+
+            // Grab inside the button (offset 16px from top) and drag down 2.25 hours (144 DIP) → 11:15.
+            var from = button.TranslatePoint(new Point(20, 16), window)!.Value;
+            var to = new Point(from.X, from.Y + CalendarPane.TimelineHourPitch * 2.25);
             Assert.True(new Rect(window.ClientSize).Contains(from));
             Assert.True(new Rect(window.ClientSize).Contains(to));
-            var outside = new Point(to.X, window.ClientSize.Height + 20);
-            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(outside); window.MouseUp(outside, Avalonia.Input.MouseButton.Left);
-            Assert.Null(moved);
+
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(to);
+            Assert.True(slotHighlight.IsVisible);
+            Assert.Equal("11:15 – 12:15", Assert.IsType<TextBlock>(slotHighlight.Child).Text);
+            window.MouseUp(to, Avalonia.Input.MouseButton.Left);
+            var menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "移动事件")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.False(slotHighlight.IsVisible);
+            Assert.Equal(day, movedDate);
+            Assert.Equal(new TimeOnly(11, 15), movedTime);
             Assert.Null(edited);
+
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseUp(from, Avalonia.Input.MouseButton.Left);
+            Assert.Equal(item.EventId, edited);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void MonthGrid_DragMovesEventDateWithNullTime()
+    {
+        var day = new DateOnly(2026, 12, 10);
+        var targetDay = day.AddDays(2);
+        var startLocal = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)));
+        var item = new OccurrenceItem
+        {
+            EventId = Guid.NewGuid(),
+            Summary = "Month drag",
+            TimeLabel = "09:00",
+            TimeRangeLabel = "09:00–10:00",
+            StartUtc = startLocal.ToUniversalTime(),
+            EndUtc = startLocal.AddHours(1).ToUniversalTime()
+        };
+        var start = new DateOnly(2026, 11, 30);
+        var data = new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>> { [day] = [item] }, [], [], [], new Dictionary<Guid, string>());
+        DateOnly? movedDate = null;
+        TimeOnly? movedTime = new TimeOnly(12, 0);
+        DateOnly? copiedDate = null;
+        Guid? edited = null;
+        var actions = new WorkspaceActions(new TodoSession(_ => Task.FromResult<CalDesk.CalDav.CalDavClient?>(null)), _ => { }, _ => { }, id => edited = id, _ => { }, () => { })
+        {
+            MoveEvent = (_, date, time) => { movedDate = date; movedTime = time; },
+            CopyEvent = (_, date, _) => { copiedDate = date; }
+        };
+        var pane = new CalendarPane();
+        pane.Render(new WorkspaceState(WorkspaceMode.Month, day, start, start.AddDays(41)), data, actions);
+        var window = new Window { Width = 900, Height = 650, Content = pane };
+        window.Show();
+        try
+        {
+            var outer = Assert.IsType<Grid>(pane.Content);
+            var monthView = outer.Children.OfType<Grid>().Single();
+            var days = monthView.Children.OfType<Avalonia.Controls.Primitives.UniformGrid>().Single();
+            var button = days.Children.OfType<Border>().SelectMany(b => ((Panel)b.Child!).Children.OfType<Button>()).Single();
+            var targetCell = days.Children.OfType<Border>().ElementAt(targetDay.DayNumber - start.DayNumber);
+            var from = button.TranslatePoint(new Point(10, 10), window)!.Value;
+            var to = targetCell.TranslatePoint(new Point(30, 30), window)!.Value;
+
             window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(to); window.MouseUp(to, Avalonia.Input.MouseButton.Left);
-            Assert.Equal(day.AddDays(1), moved);
+            var menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "移动事件")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.Equal(targetDay, movedDate);
+            Assert.Null(movedTime);
+            Assert.Null(copiedDate);
             Assert.Null(edited);
+
+            movedDate = null;
+            window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseMove(to); window.MouseUp(to, Avalonia.Input.MouseButton.Left);
+            menu = Assert.IsType<ContextMenu>(pane.ActiveDropMenu);
+            menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "复制事件")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Assert.Null(movedDate);
+            Assert.Equal(targetDay, copiedDate);
+
             window.MouseMove(from); window.MouseDown(from, Avalonia.Input.MouseButton.Left); window.MouseUp(from, Avalonia.Input.MouseButton.Left);
             Assert.Equal(item.EventId, edited);
         }

@@ -496,7 +496,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         }
     }
 
-    internal void InitializeMove(DateOnly target, Func<Task<bool>> stillCurrent)
+    internal void InitializeMove(DateOnly target, Func<Task<bool>> stillCurrent, TimeOnly? targetTime = null)
     {
         _moveStillCurrent = stillCurrent;
         DeleteCommand.NotifyCanExecuteChanged();
@@ -506,15 +506,20 @@ public sealed partial class QuickAddViewModel : ObservableObject
         {
             StartDate = StartDate.AddDays(days);
             EndDate = EndDate.AddDays(days);
-            if (!IsAllDay && StartTime is { } start && _editing is { } evt)
+            if (!IsAllDay && _editing is { } evt)
             {
-                var local = DateTime.SpecifyKind(StartDate.Date.Add(start.ToTimeSpan()), DateTimeKind.Unspecified);
-                if (!TimeZoneInfo.Local.IsInvalidTime(local))
+                if (targetTime is { } newTime)
+                    StartTime = newTime;
+                if (StartTime is { } start)
                 {
-                    var utc = TimeZoneInfo.ConvertTimeToUtc(local, TimeZoneInfo.Local);
-                    var end = TimeZoneInfo.ConvertTimeFromUtc(utc.Add(evt.EndUtc - evt.StartUtc), TimeZoneInfo.Local);
-                    EndDate = end.Date;
-                    EndTime = TimeOnly.FromDateTime(end);
+                    var local = DateTime.SpecifyKind(StartDate.Date.Add(start.ToTimeSpan()), DateTimeKind.Unspecified);
+                    if (!TimeZoneInfo.Local.IsInvalidTime(local))
+                    {
+                        var utc = TimeZoneInfo.ConvertTimeToUtc(local, TimeZoneInfo.Local);
+                        var end = TimeZoneInfo.ConvertTimeFromUtc(utc.Add(evt.EndUtc - evt.StartUtc), TimeZoneInfo.Local);
+                        EndDate = end.Date;
+                        EndTime = TimeOnly.FromDateTime(end);
+                    }
                 }
             }
         }
