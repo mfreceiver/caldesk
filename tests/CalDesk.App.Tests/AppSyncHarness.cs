@@ -17,6 +17,8 @@ public sealed class AppSyncHarness : IDisposable
 
     public StorageServices Store { get; }
 
+    public string DatabasePath => _dbPath;
+
     public Account Account { get; }
 
     public CalendarInfo Calendar { get; }

@@ -354,7 +354,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void UpdateDirty()
     {
         if (!_initialized || !_baselineCaptured) return;
-        IsDirty = !string.Equals(_baselineSignature, BuildStateSignature(), StringComparison.Ordinal);
+        IsDirty = _revertedCalendarColorIds.Count > 0
+            || !string.Equals(_baselineSignature, BuildStateSignature(), StringComparison.Ordinal);
     }
 
     /// <summary>Called by the window before closing through the close button / Escape. Programmatic

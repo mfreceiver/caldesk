@@ -1492,8 +1492,9 @@ public sealed class SettingsCollectionUiTests
         try
         {
             var ct = TestContext.Current.CancellationToken;
+            var confirmCalls = 0;
             var hooks = new RecordingHooks();
-            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            var vm = NewViewModel(fixture, directory, (_, _) => { confirmCalls++; return false; }, hooks);
             await vm.InitializeAsync();
             var row = vm.CalendarRows.First(c => !c.IsReadOnly && !c.IsMissingOnServer);
             var originalColor = row.Color;
@@ -1504,26 +1505,49 @@ public sealed class SettingsCollectionUiTests
             await vm.SaveCommand.ExecuteAsync(null);
             Assert.Equal(newColor, (await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct))?.Color);
 
-            // Refresh once, revert back to original, then refresh again before saving.
+            // Refresh once, revert back to original, verify close guard prompts, then refresh again before saving.
             await vm.RefreshCollectionsCommand.ExecuteAsync(null);
             row.Color = originalColor;
+            Assert.True(vm.IsDirty);
+            Assert.False(vm.ConfirmDiscardChanges());
+            Assert.Equal(1, confirmCalls);
             await vm.RefreshCollectionsCommand.ExecuteAsync(null);
             var refreshedRow = vm.CalendarRows.Single(c => c.Id == row.Id);
             Assert.Equal(originalColor, refreshedRow.Color);
+            Assert.True(vm.IsDirty);
 
-            // Force the first revert save to fail/rollback via invalid sync interval, then fix and retry.
-            var validInterval = vm.SyncIntervalText;
-            vm.SyncIntervalText = "0";
+            // Inject a real SQLite write fault inside the transaction to force a rollback, then drop trigger and retry.
+            using (var fault = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={fixture.Harness.DatabasePath}"))
+            {
+                await fault.OpenAsync(ct);
+                await using var createTrigger = fault.CreateCommand();
+                createTrigger.CommandText = """
+                    CREATE TRIGGER fail_calendar_color_revert
+                    BEFORE UPDATE ON calendars
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected write failure');
+                    END;
+                    """;
+                await createTrigger.ExecuteNonQueryAsync(ct);
+            }
             await vm.SaveCommand.ExecuteAsync(null);
             Assert.Equal(newColor, (await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct))?.Color);
+            Assert.True(vm.IsDirty);
 
-            vm.SyncIntervalText = validInterval;
+            using (var fix = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={fixture.Harness.DatabasePath}"))
+            {
+                await fix.OpenAsync(ct);
+                await using var dropTrigger = fix.CreateCommand();
+                dropTrigger.CommandText = "DROP TRIGGER fail_calendar_color_revert;";
+                await dropTrigger.ExecuteNonQueryAsync(ct);
+            }
             hooks.FailCalendarColorIds.Clear();
             await vm.SaveCommand.ExecuteAsync(null);
 
             var persisted = await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct);
             Assert.NotNull(persisted);
             Assert.Equal(originalColor, persisted.Color);
+            Assert.False(vm.IsDirty);
         }
         finally
         {
