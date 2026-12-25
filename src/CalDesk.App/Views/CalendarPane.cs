@@ -49,6 +49,12 @@ internal sealed partial class CalendarPane : UserControl
             return;
         }
         _invalidate = false;
+        var previous = _renderedState;
+        var preserveTimelineOffset = state.Mode is WorkspaceMode.Week or WorkspaceMode.Day &&
+                                     previous?.Mode == state.Mode &&
+                                     Content is ScrollViewer oldScroll
+            ? oldScroll.Offset.Y
+            : (double?)null;
         _renderedState = state;
         _renderedData = data;
         _renderedActions = actions;
@@ -58,7 +64,7 @@ internal sealed partial class CalendarPane : UserControl
         Content = state.Mode switch
         {
             WorkspaceMode.Month => Month(state, data, actions, today),
-            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions, today),
+            WorkspaceMode.Week or WorkspaceMode.Day => Timeline(state, data, actions, today, preserveTimelineOffset),
             _ => new TextBlock()
         };
     }
@@ -69,10 +75,18 @@ internal sealed partial class CalendarPane : UserControl
         var headers = new UniformGrid { Columns = 7 };
         for (var i = 0; i < WeekdayNames.Length; i++)
         {
-            var header = new TextBlock { Text = WeekdayNames[i], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 4) };
+            var header = new TextBlock
+            {
+                Text = WeekdayNames[i],
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 4)
+            };
             if (i >= 5) header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("MutedForegroundBrush"));
             else header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("ForegroundBrush"));
-            headers.Children.Add(header);
+            var headerCell = new Border { Child = header, Background = Brushes.Transparent };
+            if (i >= 5) headerCell.Bind(Border.BackgroundProperty, headerCell.GetResourceObservable("WeekendOverlayBrush"));
+            headers.Children.Add(headerCell);
         }
         outer.Children.Add(headers);
         var days = new UniformGrid { Columns = 7, Rows = 6 };
@@ -166,22 +180,41 @@ internal sealed partial class CalendarPane : UserControl
         var isSelected = day == state.Selected;
         var inMonth = day.Month == state.Selected.Month;
         var isWeekend = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
-        var accent = isSelected || isToday;
+        var todayOrSelected = isToday || isSelected;
         var number = new TextBlock
         {
             Text = day.Day.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = accent ? FontWeight.SemiBold : FontWeight.Normal,
-            Opacity = inMonth ? 1 : 0.55
+            FontWeight = todayOrSelected ? FontWeight.SemiBold : FontWeight.Normal,
+            Opacity = inMonth || todayOrSelected ? 1 : 0.55
         };
-        var foregroundKey = accent ? "AccentTextBrush" : !inMonth || isWeekend ? "MutedForegroundBrush" : "ForegroundBrush";
-        number.Bind(ForegroundProperty, number.GetResourceObservable(foregroundKey));
+        if (isToday)
+            number.Bind(ForegroundProperty, number.GetResourceObservable("OnAccentBrush"));
+        else if (isSelected)
+            number.Bind(ForegroundProperty, number.GetResourceObservable("AccentTextBrush"));
+        else
+            number.Bind(ForegroundProperty, number.GetResourceObservable(!inMonth || isWeekend ? "MutedForegroundBrush" : "ForegroundBrush"));
+        number.Bind(TextBlock.FontSizeProperty, number.GetResourceObservable("FontBase"));
+        var dateBadge = new Border
+        {
+            Child = number,
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (isToday)
+            dateBadge.Bind(Border.BackgroundProperty, dateBadge.GetResourceObservable("AccentBrush"));
+        else if (isSelected)
+            dateBadge.Bind(Border.BackgroundProperty, dateBadge.GetResourceObservable("AccentSoftBrush"));
         var border = new Border
         {
             Background = Brushes.Transparent,
             ClipToBounds = true,
-            BorderThickness = accent ? new Thickness(2) : new Thickness(0, 0, 1, 1),
-            Padding = accent ? new Thickness(2, 0) : new Thickness(4, 2, 3, 1),
+            BorderThickness = todayOrSelected ? new Thickness(1) : new Thickness(0, 0, 1, 1),
+            Padding = todayOrSelected ? new Thickness(3, 1, 2, 0) : new Thickness(4, 2, 3, 1),
             Tag = !inMonth ? "outside-month" : isWeekend ? "weekend" : "day"
         };
         var events = state.IncludeEvents && data.Days.TryGetValue(day, out var entries) ? entries : [];
@@ -189,7 +222,7 @@ internal sealed partial class CalendarPane : UserControl
         else if (isSelected) ToolTip.SetTip(number, "选中日期");
         else if (isWeekend) ToolTip.SetTip(number, "周末");
         Avalonia.Automation.AutomationProperties.SetAutomationId(number, $"WorkspaceDay-{day:yyyy-MM-dd}");
-        var stack = new MonthRows(number, events.Count, () => actions.OpenDay(day));
+        var stack = new MonthRows(dateBadge, events.Count, () => actions.OpenDay(day));
         border.Child = stack;
         var take = Math.Min(6, events.Count);
         for (var i = 0; i < take; i++)
@@ -204,8 +237,9 @@ internal sealed partial class CalendarPane : UserControl
                 () => actions.EditEvent(item.EventId), highlight);
             stack.AddRow(button, item.Summary);
         }
-        border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(isSelected ? "AccentBrush" : isToday ? "TodayBorderBrush" : "BorderBrush"));
-        if (accent) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoftBrush"));
+        border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(isToday ? "TodayBorderBrush" : isSelected ? "AccentBrush" : "BorderBrush"));
+        if (isToday) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoftBrush"));
+        else if (isWeekend) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("WeekendOverlayBrush"));
         ContextMenu? menu = null;
         border.ContextRequested += (_, e) =>
         {
@@ -232,7 +266,7 @@ internal sealed partial class CalendarPane : UserControl
         private readonly Action? _openDay;
         private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
-        public MonthRows(TextBlock number, int total, Action? openDay = null)
+        public MonthRows(Control dateBadge, int total, Action? openDay = null)
         {
             _total = total;
             _openDay = openDay;
@@ -240,9 +274,8 @@ internal sealed partial class CalendarPane : UserControl
             var header = new DockPanel { ClipToBounds = true };
             DockPanel.SetDock(_more, Dock.Right);
             header.Children.Add(_more);
-            header.Children.Add(number);
+            header.Children.Add(dateBadge);
             Children.Add(header);
-            number.Bind(TextBlock.FontSizeProperty, number.GetResourceObservable("FontBase"));
             _more.Bind(ForegroundProperty, _more.GetResourceObservable("MutedForegroundBrush"));
             _more.Bind(TextBlock.FontSizeProperty, _more.GetResourceObservable("FontBody"));
             if (_openDay != null)
@@ -349,10 +382,50 @@ internal sealed partial class CalendarPane : UserControl
         };
     }
 
-    private const double TimelineHourHeight = 64;
+    internal const double TimelineHourPitch = 64;
+    private const double TimelineHourHeight = TimelineHourPitch;
+    internal const double TimelineLaneMinWidth = 120;
+    private const double TimelineEventInset = 2;
+    private const double TimelineLaneGap = 2;
+    private const double TimelineScrollLead = TimelineHourPitch;
+    internal const double TimelineDefaultScrollHour = 8;
+    internal const double TimelineEarliestScrollHour = 7;
+    internal const double TimelineLatestScrollHour = 20;
 
-    private static Control Timeline(WorkspaceState state, WorkspaceData data, WorkspaceActions actions, DateOnly today)
+    internal readonly record struct TimelineSlot(double Left, double Width);
+
+    internal static TimelineSlot ComputeTimelineSlot(double canvasWidth, int lane, int laneCount)
     {
+        var lanes = Math.Max(1, laneCount);
+        var clampedLane = Math.Clamp(lane, 0, lanes - 1);
+        var available = Math.Max(1, canvasWidth - 2 * TimelineEventInset - (lanes - 1) * TimelineLaneGap);
+        var width = available / lanes;
+        return new TimelineSlot(TimelineEventInset + clampedLane * (width + TimelineLaneGap), width);
+    }
+
+    internal const double TimelineWorkStartHour = 6;
+    internal const double TimelineWorkEndHour = 22;
+
+    internal static double TimelineInitialScrollOffset(double? earliestTimedTop, double viewportHeight, double extentHeight)
+    {
+        var max = Math.Max(0, extentHeight - Math.Max(0, viewportHeight));
+        var inWorkday = earliestTimedTop is { } top && double.IsFinite(top) &&
+            top >= TimelineWorkStartHour * TimelineHourPitch && top < TimelineWorkEndHour * TimelineHourPitch;
+        var target = inWorkday
+            ? Math.Clamp(earliestTimedTop!.Value - TimelineScrollLead,
+                TimelineEarliestScrollHour * TimelineHourPitch, TimelineLatestScrollHour * TimelineHourPitch)
+            : TimelineDefaultScrollHour * TimelineHourPitch;
+        return Math.Clamp(target, 0, max);
+    }
+
+    private ScrollViewer Timeline(
+        WorkspaceState state,
+        WorkspaceData data,
+        WorkspaceActions actions,
+        DateOnly today,
+        double? preservedOffset)
+    {
+        double? earliestTimedTop = null;
         var culture = ZhCulture;
         var columns = new Grid();
         columns.Bind(Panel.BackgroundProperty, columns.GetResourceObservable("SurfaceBrush"));
@@ -506,19 +579,42 @@ internal sealed partial class CalendarPane : UserControl
                 {
                     var placements = LayoutEvents(day, timed);
                     var maxLane = 1;
-                    foreach (var placement in placements) maxLane = Math.Max(maxLane, placement.Lane + 1);
-                    timeline.MinWidth = maxLane * 120;
+                    foreach (var placement in placements)
+                    {
+                        maxLane = Math.Max(maxLane, placement.Lane + 1);
+                        earliestTimedTop = earliestTimedTop is { } current
+                            ? Math.Min(current, placement.Top)
+                            : placement.Top;
+                    }
+                    timeline.MinWidth = Math.Max(100, maxLane * TimelineLaneMinWidth);
+                    var placed = new List<(Button Button, int Lane)>(placements.Count);
                     foreach (var placement in placements)
                     {
                         var button = EventButton(placement.Item, actions, data);
                         EnableDrag(button, columns, Hit, day, target => actions.MoveEvent(placement.Item, target),
                             () => actions.EditEvent(placement.Item.EventId), Highlight);
-                        button.Width = 116;
+                        var slot = ComputeTimelineSlot(timeline.MinWidth, placement.Lane, maxLane);
+                        button.Width = slot.Width;
                         button.Height = placement.Height;
-                        Canvas.SetLeft(button, placement.Lane * 120 + 2);
+                        Canvas.SetLeft(button, slot.Left);
                         Canvas.SetTop(button, placement.Top);
                         timeline.Children.Add(button);
+                        placed.Add((button, placement.Lane));
                     }
+                    void Arrange(double canvasWidth)
+                    {
+                        if (!double.IsFinite(canvasWidth) || canvasWidth <= 0) return;
+                        foreach (var (button, lane) in placed)
+                        {
+                            var slot = ComputeTimelineSlot(canvasWidth, lane, maxLane);
+                            if (!button.Width.Equals(slot.Width)) button.Width = slot.Width;
+                            if (!Canvas.GetLeft(button).Equals(slot.Left)) Canvas.SetLeft(button, slot.Left);
+                        }
+                    }
+                    timeline.SizeChanged += (_, e) =>
+                    {
+                        if (e.NewSize.Width > 0) Arrange(e.NewSize.Width);
+                    };
                 }
             }
         }
@@ -538,6 +634,23 @@ internal sealed partial class CalendarPane : UserControl
         }
         var scroll = new ScrollViewer { Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         scroll.Bind(BackgroundProperty, scroll.GetResourceObservable("SurfaceBrush"));
+        scroll.Bind(ThemeProperty, scroll.GetResourceObservable("SlimScrollViewer"));
+        var hasPreservedOffset = preservedOffset is { } preserved && double.IsFinite(preserved);
+        var offsetApplied = false;
+        void ApplyInitialOffset()
+        {
+            if (offsetApplied || scroll.Viewport.Height <= 0) return;
+            var extent = Math.Max(24 * TimelineHourHeight, scroll.Extent.Height);
+            var max = Math.Max(0, extent - scroll.Viewport.Height);
+            var y = hasPreservedOffset
+                ? Math.Clamp(preservedOffset!.Value, 0, max)
+                : TimelineInitialScrollOffset(earliestTimedTop, scroll.Viewport.Height, extent);
+            scroll.Offset = new Vector(0, y);
+            offsetApplied = true;
+        }
+        scroll.Loaded += (_, _) => ApplyInitialOffset();
+        scroll.SizeChanged += (_, _) => ApplyInitialOffset();
+        Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Loaded);
         return scroll;
     }
 

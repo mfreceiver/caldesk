@@ -71,9 +71,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
 
         try
         {
-            var resolved = ResolveRequestTarget(method, href, target);
-            var trailing = WithTrailingSlash(resolved);
-            return trailing;
+            return ResolveRequestTarget(method, href, target);
         }
         catch (CalDavException ex)
         {
@@ -120,6 +118,11 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             if (!resp.IsSuccessStatusCode)
             {
                 throw await MapHttpFailureAsync("MKCALENDAR", target.AbsolutePath, resp, ct).ConfigureAwait(false);
+            }
+
+            if (resp.Headers.Location is { } location)
+            {
+                target = ResolveCreatedLocation(target, location, home);
             }
         }
 
@@ -336,50 +339,172 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         return uri;
     }
 
+    private static Uri ResolveCreatedLocation(Uri requestTarget, Uri location, Uri home)
+    {
+        if (!Uri.TryCreate(requestTarget, location.OriginalString, out var resolved)
+            || !resolved.IsAbsoluteUri
+            || resolved.UserInfo.Length != 0
+            || !IsSafeCollectionTarget(resolved, home))
+        {
+            throw new CollectionOperationException("MKCALENDAR returned an unsafe or cross-origin Location.", CollectionOperationError.SafetyBlocked);
+        }
+
+        return WithTrailingSlash(resolved);
+    }
+
     private static bool IsSafeCollectionTarget(Uri target, Uri home)
     {
         if (!string.Equals(target.Scheme, home.Scheme, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(target.Host, home.Host, StringComparison.OrdinalIgnoreCase)
-            || target.Port != home.Port)
+            || target.Port != home.Port
+            || target.UserInfo.Length != 0
+            || home.UserInfo.Length != 0)
         {
             return false;
         }
 
-        if (!string.IsNullOrEmpty(target.Query) || !string.IsNullOrEmpty(target.Fragment) || string.IsNullOrEmpty(target.AbsolutePath))
+        if (!string.IsNullOrEmpty(target.Query) || !string.IsNullOrEmpty(target.Fragment)
+            || !string.IsNullOrEmpty(home.Query) || !string.IsNullOrEmpty(home.Fragment))
         {
             return false;
         }
 
-        var homePath = WithTrailingSlash(home).AbsolutePath;
-        var targetPath = WithTrailingSlash(target).AbsolutePath;
-        if (!targetPath.StartsWith(homePath, StringComparison.Ordinal) || targetPath.Length <= homePath.Length)
+        if (!TryGetPathSegments(home.AbsolutePath, out var homeSegments)
+            || !TryGetPathSegments(target.AbsolutePath, out var targetSegments)
+            || targetSegments.Length <= homeSegments.Length)
         {
             return false;
         }
 
-        var relative = targetPath[homePath.Length..].TrimEnd('/');
-        if (relative.Length == 0)
+        for (var i = 0; i < homeSegments.Length; i++)
         {
-            return false;
-        }
-
-        foreach (var segment in relative.Split('/'))
-        {
-            if (segment.Length == 0 || segment is "." or "..")
+            if (!string.Equals(homeSegments[i], targetSegments[i], StringComparison.Ordinal))
             {
                 return false;
-            }
-
-            foreach (var ch in segment)
-            {
-                if (ch is '\\' or '%' or '/' || char.IsControl(ch))
-                {
-                    return false;
-                }
             }
         }
 
         return true;
+    }
+
+    private static readonly System.Text.UTF8Encoding StrictPathUtf8 = new(false, true);
+
+    private static bool TryGetPathSegments(string absolutePath, out string[] segments)
+    {
+        segments = [];
+        if (string.IsNullOrEmpty(absolutePath) || absolutePath[0] != '/')
+        {
+            return false;
+        }
+
+        var body = absolutePath[1..];
+        if (body.EndsWith('/'))
+        {
+            body = body[..^1];
+        }
+
+        if (body.Length == 0)
+        {
+            return true;
+        }
+
+        var rawSegments = body.Split('/');
+        var decoded = new string[rawSegments.Length];
+        for (var i = 0; i < rawSegments.Length; i++)
+        {
+            if (!TryDecodePathSegment(rawSegments[i], out var value))
+            {
+                return false;
+            }
+
+            decoded[i] = value;
+        }
+
+        segments = decoded;
+        return true;
+    }
+
+    private static bool TryDecodePathSegment(string segment, out string value)
+    {
+        value = string.Empty;
+        if (segment.Length == 0 || segment is "." or "..")
+        {
+            return false;
+        }
+
+        var bytes = new List<byte>(segment.Length);
+        for (var i = 0; i < segment.Length; i++)
+        {
+            var ch = segment[i];
+            if (ch == '%')
+            {
+                if (i + 2 >= segment.Length || !TryHexValue(segment[i + 1], out var high) || !TryHexValue(segment[i + 2], out var low))
+                {
+                    return false;
+                }
+
+                bytes.Add((byte)((high << 4) | low));
+                i += 2;
+                continue;
+            }
+
+            if (ch > 0x7F)
+            {
+                return false;
+            }
+
+            bytes.Add((byte)ch);
+        }
+
+        string decoded;
+        try
+        {
+            decoded = StrictPathUtf8.GetString(bytes.ToArray());
+        }
+        catch (System.Text.DecoderFallbackException)
+        {
+            return false;
+        }
+
+        if (decoded is "." or ".." || decoded.Contains('/') || decoded.Contains('\\'))
+        {
+            return false;
+        }
+
+        foreach (var ch in decoded)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        value = decoded;
+        return true;
+    }
+
+    private static bool TryHexValue(char ch, out int value)
+    {
+        if (ch is >= '0' and <= '9')
+        {
+            value = ch - '0';
+            return true;
+        }
+
+        if (ch is >= 'A' and <= 'F')
+        {
+            value = ch - 'A' + 10;
+            return true;
+        }
+
+        if (ch is >= 'a' and <= 'f')
+        {
+            value = ch - 'a' + 10;
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 
     private static string BuildCollectionSlug(CollectionKind kind, string name)
@@ -411,21 +536,43 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         return $"{slug}-{Guid.NewGuid():N}"[..(slug.Length + 13)];
     }
 
-    private static bool HrefMatches(string href, Uri target)
+    private static bool HrefMatches(string? href, Uri target)
     {
-        if (!Uri.TryCreate(target, href.Trim(), out var resolved))
+        if (string.IsNullOrWhiteSpace(href) || !Uri.TryCreate(target, href.Trim(), out var resolved) || !resolved.IsAbsoluteUri)
         {
             return false;
         }
 
         if (!string.Equals(resolved.Scheme, target.Scheme, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(resolved.Host, target.Host, StringComparison.OrdinalIgnoreCase)
-            || resolved.Port != target.Port)
+            || resolved.Port != target.Port
+            || !string.Equals(resolved.UserInfo, target.UserInfo, StringComparison.Ordinal))
         {
             return false;
         }
 
-        return WithTrailingSlash(resolved).AbsolutePath == WithTrailingSlash(target).AbsolutePath;
+        if (!string.IsNullOrEmpty(resolved.Query) || !string.IsNullOrEmpty(resolved.Fragment)
+            || !string.IsNullOrEmpty(target.Query) || !string.IsNullOrEmpty(target.Fragment))
+        {
+            return false;
+        }
+
+        if (!TryGetPathSegments(resolved.AbsolutePath, out var resolvedSegments)
+            || !TryGetPathSegments(target.AbsolutePath, out var targetSegments)
+            || resolvedSegments.Length != targetSegments.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < resolvedSegments.Length; i++)
+        {
+            if (!string.Equals(resolvedSegments[i], targetSegments[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void EnsurePropPatchSucceeded(string xml, Uri target, IReadOnlyList<string> requested)
@@ -453,14 +600,14 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         foreach (var response in root.Elements(DavNs + "response"))
         {
             var href = response.Element(DavNs + "href")?.Value.Trim();
-            if (href is not null && !HrefMatches(href, target))
+            if (!HrefMatches(href, target))
             {
                 continue;
             }
 
             matchedResponse = true;
             var responseStatus = DavResponse.ParseStatusCode(response.Element(DavNs + "status")?.Value);
-            if (responseStatus is >= 400)
+            if (responseStatus is >= 300)
             {
                 failures.Add((null, responseStatus.Value));
             }
@@ -544,7 +691,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         foreach (var response in responses)
         {
             var href = response.Element(DavNs + "href")?.Value.Trim();
-            if (href is not null && !HrefMatches(href, target))
+            if (!HrefMatches(href, target))
             {
                 continue;
             }
@@ -555,11 +702,10 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             if (responseStatus is not null)
             {
                 hadOutcome = true;
-            }
-
-            if (responseStatus is >= 400)
-            {
-                throw new CollectionOperationException($"DELETE failed: {responseStatus}.", MapStatus(responseStatus.Value), responseStatus);
+                if (responseStatus is >= 300)
+                {
+                    throw new CollectionOperationException($"DELETE failed: {responseStatus}.", MapStatus(responseStatus.Value), responseStatus);
+                }
             }
 
             foreach (var propstat in response.Elements(DavNs + "propstat"))
@@ -571,7 +717,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
                 }
 
                 hadOutcome = true;
-                if (status is >= 400)
+                if (status is < 200 or >= 300)
                 {
                     throw new CollectionOperationException($"DELETE failed: {status}.", MapStatus(status.Value), status);
                 }

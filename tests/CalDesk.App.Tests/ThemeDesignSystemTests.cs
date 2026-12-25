@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -11,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using CalDesk.App.Services;
 using CalDesk.App.Views;
 using Path = Avalonia.Controls.Shapes.Path;
 
@@ -301,6 +303,174 @@ public sealed class ThemeDesignSystemTests
         {
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void CardPrimaryButton_DisabledUsesLegibleNeutralPalette()
+    {
+        var window = new Window();
+        var button = new Button { Content = "保存", Theme = Theme(window, "CardPrimaryButton"), IsEnabled = false };
+        window.Content = button;
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, button.Opacity);
+            Assert.Same(Resource(window, "SubtleSurfaceBrush"), button.Background);
+            Assert.Same(Resource(window, "BorderBrush"), button.BorderBrush);
+            Assert.Same(Resource(window, "MutedForegroundBrush"), button.Foreground);
+            var foreground = Assert.IsAssignableFrom<ISolidColorBrush>(button.Foreground).Color;
+            var background = Assert.IsAssignableFrom<ISolidColorBrush>(button.Background).Color;
+            Assert.True(WorkspaceColor.ContrastRatio(foreground, background) >= 4.5,
+                $"disabled primary text contrast {WorkspaceColor.ContrastRatio(foreground, background):F2}:1 is below AA");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void ChipButtonAndFilterChip_ResolveWithCapsuleChromeAndAccentCheckedState()
+    {
+        var window = new Window();
+        ControlTheme Theme(string key) => Assert.IsType<ControlTheme>(window.FindResource(key));
+        var chip = new Button { Content = "本周", Theme = Theme("ChipButton") };
+        var filter = new ToggleButton { Content = "工作", Theme = Theme("FilterChip"), IsChecked = true };
+        window.Content = new StackPanel { Children = { chip, filter } };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new CornerRadius(999), chip.CornerRadius);
+            Assert.NotEmpty(chip.Transitions!);
+            Assert.Equal(new CornerRadius(999), filter.CornerRadius);
+            Assert.NotEmpty(filter.Transitions!);
+            Assert.Same(Resource(window, "AccentSoftBrush"), filter.Background);
+            Assert.Same(Resource(window, "AccentBrush"), filter.BorderBrush);
+            Assert.Same(Resource(window, "AccentTextBrush"), filter.Foreground);
+            Assert.Equal(FontWeight.SemiBold, filter.FontWeight);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void ExpanderChevron_PointsRightWhenCollapsed_AndHasSmoothRotation()
+    {
+        var window = new Window();
+        ControlTheme Theme(string key) => Assert.IsType<ControlTheme>(window.FindResource(key));
+        var expander = new Expander
+        {
+            Theme = Theme("CardExpander"),
+            Header = "详情",
+            Content = new TextBlock { Text = "内容" },
+            IsExpanded = false,
+        };
+        var defaultExpander = new Expander
+        {
+            Header = "默认分组",
+            Content = new TextBlock { Text = "内容" },
+            IsExpanded = false,
+        };
+        window.Content = new StackPanel { Children = { expander, defaultExpander } };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            foreach (var control in new[] { expander, defaultExpander })
+            {
+                var header = control.GetVisualDescendants().OfType<ToggleButton>().Single(t => t.Name == "ExpanderHeader");
+                Assert.Same(Theme("ExpanderHeaderToggle"), header.Theme);
+                var chevron = header.GetVisualDescendants().OfType<Path>().Single(p => p.Name == "ExpandCollapseChevron");
+                var bounds = chevron.Data!.Bounds;
+                // A right-pointing chevron is taller than wide; ">" points towards the content.
+                Assert.True(bounds.Height > bounds.Width, $"chevron should point right when collapsed (bounds {bounds})");
+                Assert.NotEmpty(chevron.Transitions!);
+            }
+
+            var cardHeader = expander.GetVisualDescendants().OfType<ToggleButton>().Single(t => t.Name == "ExpanderHeader");
+            Assert.Same(Resource(window, "SubtleSurfaceBrush"), cardHeader.Background);
+            Assert.Same(Resource(window, "BorderBrush"), expander.BorderBrush);
+            Assert.Equal(new CornerRadius(8), expander.CornerRadius);
+
+            expander.IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            var cardChevron = cardHeader.GetVisualDescendants().OfType<Path>().Single(p => p.Name == "ExpandCollapseChevron");
+            Assert.NotEqual("rotate(0deg)", cardChevron.RenderTransform?.ToString());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void AboutWindow_LongVersionStaysInsideWindow_AndKeepsFullVersionInTooltip()
+    {
+        var fullVersion = typeof(AboutWindow).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
+        var window = new AboutWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var version = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Name == "VersionText");
+            Assert.Equal(TextTrimming.CharacterEllipsis, version.TextTrimming);
+            Assert.Equal(TextWrapping.NoWrap, version.TextWrapping);
+            Assert.Equal("版本 " + fullVersion.Split('+', 2)[0], version.Text);
+            var tip = Assert.IsType<string>(ToolTip.GetTip(version));
+            Assert.Contains(fullVersion, tip);
+            var rightInWindow = version.TranslatePoint(new Point(version.Bounds.Width, 0), window)?.X;
+            Assert.NotNull(rightInWindow);
+            Assert.True(rightInWindow <= window.ClientSize.Width,
+                $"version text overflows the window ({rightInWindow} > {window.ClientSize.Width})");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void SyncStatusWindow_EmptyStateIsFriendlyAndCompact()
+    {
+        using var fixture = new CalendarViewFixture();
+        var runner = fixture.Harness.Runner;
+        var window = new SyncStatusWindow { DataContext = runner };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var empty = Assert.Single(window.GetVisualDescendants().OfType<Border>(), b => b.Name == "EmptyStateCard");
+            Assert.True(empty.IsVisible);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "当前没有冲突或失败的上传");
+            Assert.Equal(SizeToContent.Height, window.SizeToContent);
+            Assert.True(window.Bounds.Height < 400, $"empty sync window should be compact (was {window.Bounds.Height})");
+
+            runner.Severity = SyncSeverity.Error;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(empty.IsVisible);
+
+            runner.Severity = SyncSeverity.Idle;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(empty.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static ControlTheme Theme(Control scope, string key) =>
+        Assert.IsType<ControlTheme>(scope.FindResource(key));
+
+    private static object Resource(Window window, string key)
+    {
+        Assert.True(window.TryFindResource(key, window.ActualThemeVariant, out var value), key);
+        return value!;
     }
 
     private static PaletteDocument ReadDictionary(string fileName)

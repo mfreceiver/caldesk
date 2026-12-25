@@ -11,8 +11,13 @@ public partial class AboutWindow : Window
     public AboutWindow()
     {
         InitializeComponent();
-        VersionText.Text = "版本 " + (Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev");
+        var fullVersion = Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
+        // Show only the readable SemVer prefix (0.8.4 / 0.8.4-dirty); the full git-derived
+        // version with its commit hash stays available in the tooltip.
+        var shortVersion = fullVersion.Split('+', 2)[0];
+        VersionText.Text = "版本 " + shortVersion;
+        ToolTip.SetTip(VersionText, "完整版本：" + fullVersion);
     }
 
     /// <summary>The 关闭 button. <c>IsCancel</c>/<c>IsDefault</c> alone only bind Escape/Enter in

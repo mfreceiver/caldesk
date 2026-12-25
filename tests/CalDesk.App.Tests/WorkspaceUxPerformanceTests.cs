@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CalDesk.App.Models;
@@ -301,12 +302,26 @@ public sealed class WorkspaceUxPerformanceTests
             Dispatcher.UIThread.RunJobs();
             var details = Assert.IsType<AgendaPane>(view.FindControl<ContentControl>("Details")!.Content);
             string Texts() => string.Join("|", details.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
-            var stats = details.GetVisualDescendants().OfType<TextBlock>().Where(t => Equals(t.Tag, "todo-stats")).ToArray();
-            Assert.Contains(stats, t => t.Text == "未完成 5");
-            Assert.Contains(stats, t => t.Text == "逾期 2" && t.IsVisible);
 
             Button Filter(string label) => details.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, label));
+            TextBlock FilterCount(string label) => ((Grid)Filter(label).Parent!).Children.OfType<Border>().Single()
+                .GetVisualDescendants().OfType<TextBlock>().Single();
+            Color ResourceColor(string key)
+            {
+                Assert.True(details.TryFindResource(key, details.ActualThemeVariant, out var value), key);
+                return ((ISolidColorBrush)value!).Color;
+            }
+            Assert.Equal("5", FilterCount("全部").Text);
+            Assert.Equal("1", FilterCount("今天").Text);
+            Assert.Equal("2", FilterCount("逾期").Text);
+            Assert.Equal("1", FilterCount("无日期").Text);
+            var overdueCount = FilterCount("逾期");
+            Assert.Equal(ResourceColor("DangerBrush"), ((ISolidColorBrush)overdueCount.Foreground!).Color);
+            var overdueBadge = (Border)overdueCount.Parent!;
+            Assert.Equal(ResourceColor("DangerSoftBrush"), ((ISolidColorBrush)overdueBadge.Background!).Color);
+            // The filter strip replaces the old multi-line statistics block.
+            Assert.DoesNotContain(details.GetVisualDescendants().OfType<TextBlock>(), t => Equals(t.Tag, "todo-stats"));
             Click(Filter("无日期"));
             Dispatcher.UIThread.RunJobs();
             Assert.Contains("无日期筛选，1 项", AutomationProperties.GetName(Filter("无日期")));
@@ -384,6 +399,151 @@ public sealed class WorkspaceUxPerformanceTests
             Dispatcher.UIThread.RunJobs();
             Assert.Contains(details.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "未来任务") && b.IsEffectivelyVisible);
             Assert.Contains("active", details.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "全部")).Classes);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TimelineSlotsAreResponsiveAndConcurrentLanesNeverOverlap()
+    {
+        var wide = CalendarPane.ComputeTimelineSlot(900, lane: 0, laneCount: 1);
+        Assert.True(wide.Width > 800, $"expected wide slot, got {wide.Width}");
+        Assert.Equal(2, wide.Left);
+
+        var left = CalendarPane.ComputeTimelineSlot(900, lane: 0, laneCount: 2);
+        var right = CalendarPane.ComputeTimelineSlot(900, lane: 1, laneCount: 2);
+        Assert.Equal(left.Width, right.Width);
+        Assert.True(left.Width > 400);
+        Assert.True(left.Left + left.Width <= right.Left);
+        Assert.Equal(2, right.Left - (left.Left + left.Width));
+        Assert.True(right.Left + right.Width <= 900 - 2 + 0.001);
+
+        var day = CalendarPane.ComputeTimelineSlot(900, lane: 3, laneCount: 4);
+        Assert.True(day.Width > 220);
+        Assert.True(day.Left + day.Width <= 900 - 2 + 0.001);
+    }
+
+    [AvaloniaFact]
+    public void TimelineInitialScrollOffsetTargetsWorkHoursWithoutJumpingOutOfRange()
+    {
+        const double extent = 24 * CalendarPane.TimelineHourPitch;
+        const double viewport = 600;
+        var max = extent - viewport;
+        // 09:30 event: one hour lead.
+        Assert.Equal(8.5 * CalendarPane.TimelineHourPitch,
+            CalendarPane.TimelineInitialScrollOffset(9.5 * CalendarPane.TimelineHourPitch, viewport, extent));
+        // No event: default workday start.
+        Assert.Equal(CalendarPane.TimelineDefaultScrollHour * CalendarPane.TimelineHourPitch,
+            CalendarPane.TimelineInitialScrollOffset(null, viewport, extent));
+        // 02:00 and 23:00 events are outside the work window; both fall back to the default start.
+        Assert.Equal(CalendarPane.TimelineDefaultScrollHour * CalendarPane.TimelineHourPitch,
+            CalendarPane.TimelineInitialScrollOffset(2 * CalendarPane.TimelineHourPitch, viewport, extent));
+        Assert.Equal(CalendarPane.TimelineDefaultScrollHour * CalendarPane.TimelineHourPitch,
+            CalendarPane.TimelineInitialScrollOffset(23 * CalendarPane.TimelineHourPitch, viewport, extent));
+        // Clamped to [0, extent - viewport].
+        Assert.Equal(0, CalendarPane.TimelineInitialScrollOffset(9.5 * CalendarPane.TimelineHourPitch, extent + 100, extent));
+        Assert.Equal(max,
+            CalendarPane.TimelineInitialScrollOffset(21.5 * CalendarPane.TimelineHourPitch, viewport, extent));
+        Assert.Equal(200,
+            CalendarPane.TimelineInitialScrollOffset(9.5 * CalendarPane.TimelineHourPitch, viewport, 800));
+    }
+
+    [AvaloniaFact]
+    public void SlimScrollViewerThemeIsAppliedToCalendarTimelineAndAgendaRail()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var data = Sample(today);
+        var calendar = new CalendarPane();
+        var calendarWindow = new Window { Width = 900, Height = 700, Content = calendar };
+        calendarWindow.Show();
+        try
+        {
+            calendar.Render(new WorkspaceState(WorkspaceMode.Day, today, today, today), data, Actions());
+            Dispatcher.UIThread.RunJobs();
+            var slim = Assert.IsType<ControlTheme>(calendarWindow.FindResource("SlimScrollViewer"));
+            var scroll = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.Same(slim, scroll.Theme);
+        }
+        finally { calendarWindow.Close(); }
+
+        var agenda = new AgendaPane();
+        var agendaWindow = new Window { Width = 520, Height = 700, Content = agenda };
+        agendaWindow.Show();
+        try
+        {
+            agenda.Render(new WorkspaceState(WorkspaceMode.List, today, today, today), data, Actions());
+            Dispatcher.UIThread.RunJobs();
+            var slim = Assert.IsType<ControlTheme>(agendaWindow.FindResource("SlimScrollViewer"));
+            var scroll = agenda.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.Same(slim, scroll.Theme);
+        }
+        finally { agendaWindow.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void DayViewTimelineUsesAvailableWidthAndScrollsToEvent()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var data = Sample(today);
+        var calendar = new CalendarPane();
+        var window = new Window { Width = 900, Height = 700, Content = calendar };
+        window.Show();
+        try
+        {
+            calendar.Render(new WorkspaceState(WorkspaceMode.Day, today, today, today), data, Actions());
+            Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+
+            var scroll = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.True(scroll.Viewport.Width > 700);
+            Assert.True(scroll.Viewport.Height > 0);
+            Assert.True(scroll.Offset.Y > 0, $"timeline should scroll to the 09:30 event, got {scroll.Offset.Y}");
+            Assert.True(scroll.Offset.Y <= scroll.Extent.Height - scroll.Viewport.Height + 0.5);
+
+            var eventButton = calendar.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Content is string text && text.Contains("产品设计讨论"));
+            Assert.True(eventButton.Bounds.Width > 300, $"event slot stayed too narrow: {eventButton.Bounds.Width}");
+            var canvas = Assert.IsType<Canvas>(eventButton.Parent);
+            Assert.True(canvas.Bounds.Width > 700);
+            Assert.True(eventButton.Bounds.Width >= canvas.Bounds.Width - 8);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void PendingEventAndOverdueTaskUseDifferentSemanticColors()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var data = Sample(today);
+        var agenda = new AgendaPane();
+        var window = new Window { Width = 520, Height = 700, Content = agenda };
+        window.Show();
+        try
+        {
+            agenda.Render(new WorkspaceState(WorkspaceMode.List, today, today, today, Compact: true), data, Actions());
+            Dispatcher.UIThread.RunJobs();
+            Color ColorOf(IBrush? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
+            Color ResourceColor(string key)
+            {
+                Assert.True(agenda.TryFindResource(key, agenda.ActualThemeVariant, out var value), key);
+                return ColorOf(value as IBrush);
+            }
+
+            var eventButton = agenda.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Content is DockPanel line && line.Children.OfType<TextBlock>().Any(t => t.Text == "产品设计讨论"));
+            var summary = eventButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "产品设计讨论");
+            Assert.Equal(ResourceColor("ForegroundBrush"), ColorOf(summary.Foreground));
+            Assert.Contains(eventButton.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "待上传" && t.IsVisible);
+            var pendingText = eventButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "待上传");
+            Assert.Equal(ResourceColor("WarningBrush"), ColorOf(pendingText.Foreground));
+            Assert.Equal(ResourceColor("WarningSoftBrush"), ColorOf(Assert.IsType<Border>(pendingText.Parent).Background));
+
+            var overdueButton = agenda.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "补充会议记录"));
+            var overdueTitle = overdueButton.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "补充会议记录");
+            Assert.Equal(ResourceColor("DangerBrush"), ColorOf(overdueTitle.Foreground));
+            Assert.NotEqual(ResourceColor("DangerBrush"), ColorOf(pendingText.Foreground));
+            Assert.NotEqual(ResourceColor("WarningBrush"), ResourceColor("DangerBrush"));
         }
         finally { window.Close(); }
     }

@@ -3,7 +3,7 @@
         x:Class="CalDesk.App.Views.SyncStatusWindow"
         xmlns:services="using:CalDesk.App.Services"
         x:DataType="services:SyncRunner"
-        Title="同步状态与冲突" Width="560" Height="400" MinWidth="475" MinHeight="280"
+        Title="同步状态与冲突" Width="560" Height="400" MinWidth="475" MinHeight="220" MaxHeight="640"
         Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource ForegroundBrush}"
         FontFamily="{DynamicResource AppFont}" FontSize="{DynamicResource FontBase}" ShowInTaskbar="False">
     <DockPanel Margin="18">
@@ -16,6 +16,23 @@
             <StackPanel>
                 <Border Theme="{StaticResource SurfaceCard}" Padding="12,10" Margin="0,0,0,12">
                     <TextBlock Text="{Binding StatusDetail}" TextWrapping="Wrap" LineHeight="20" />
+                </Border>
+                <!-- Friendly summary when there is nothing to resolve or retry; hidden while a
+                     conflict or failed upload needs attention. -->
+                <Border Name="EmptyStateCard" Theme="{StaticResource SurfaceCard}" Classes="accent"
+                        Padding="12,10" Margin="0,0,0,12" IsVisible="False">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <Border Grid.Column="0" Theme="{StaticResource PillBadge}" Classes="success"
+                                VerticalAlignment="Top" Margin="0,1,10,0">
+                            <TextBlock Text="一切正常" FontSize="{DynamicResource FontSmall}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="3">
+                            <TextBlock Text="当前没有冲突或失败的上传" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="本地与服务器的日历数据会按计划自动同步；如需立即重试，可使用下方按钮。"
+                                       TextWrapping="Wrap" FontSize="{DynamicResource FontSmall}"
+                                       Foreground="{DynamicResource MutedForegroundBrush}" LineHeight="18" />
+                        </StackPanel>
+                    </Grid>
                 </Border>
                 <ItemsControl ItemsSource="{Binding Conflicts}">
                     <ItemsControl.ItemTemplate>

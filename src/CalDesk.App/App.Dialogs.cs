@@ -92,6 +92,35 @@ public partial class App
         await discoveryCancellation.CancelAsync();
         await discovery;
         if (vm.TodoSaved) Settings.Save(settings);
+        if (vm.TodoDraft is { } todoSnapshot)
+        {
+            await OpenTodoFromEventAsync(todoSnapshot);
+            return;
+        }
+        await Windows.RefreshAsync();
+    }
+
+    /// <summary>Opens a fresh task prefilled from an event snapshot, leaving the original event
+    /// untouched (never saved or deleted by the bridge).</summary>
+    private async Task OpenTodoFromEventAsync(EventTodoDraft snapshot)
+    {
+        var calendars = await Store.Calendars.GetAllAsync();
+        var settings = Settings.Current;
+        var win = new QuickAddWindow();
+        win.ConfirmDiscardTodo = () => ConfirmDeletion(win, "放弃尚未保存的待办？", "放弃待办");
+        var vm = new QuickAddViewModel(Events, settings, Sync, calendars.ToList(),
+            message => ConfirmDeletion(win, message, "删除事项"));
+        vm.InitializeForTodoFromEvent(snapshot);
+        win.DataContext = vm;
+        vm.RequestClose += win.Close;
+        await using var session = new TodoSession(Store.Todos,
+            async ct => (await Store.Accounts.GetAllAsync(ct)).FirstOrDefault(), () => NotifyTodoChanged(), ct => RefreshTodosAsync(ct));
+        using var discoveryCancellation = new CancellationTokenSource();
+        var discovery = vm.InitializeTodosAsync(session, snapshot.Due, true, discoveryCancellation.Token);
+        await ShowDialogAsync(win);
+        await discoveryCancellation.CancelAsync();
+        await discovery;
+        if (vm.TodoSaved) Settings.Save(settings);
         await Windows.RefreshAsync();
     }
 

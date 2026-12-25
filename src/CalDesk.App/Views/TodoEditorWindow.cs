@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -32,8 +33,13 @@ public sealed class TodoEditorWindow : Window
     private readonly TextBlock _emptySteps = new() { Text = "暂无步骤，在下方输入后按 Enter 添加。", TextWrapping = TextWrapping.Wrap };
     private readonly Button _confirm = new() { Content = "确认转换", IsVisible = false };
     private readonly Button _convert;
+    private TextBlock _notesLabel = null!;
+    private StackPanel _notesPanel = null!;
+    private WrapPanel _notesActions = null!;
+    private TextBlock _stepsHint = null!;
     private Button _add = null!;
     private Button _undo = null!;
+    private int _undoDepth;
     private readonly Button _save;
     private readonly Button _cancel;
     private readonly Button _closeX;
@@ -135,7 +141,7 @@ public sealed class TodoEditorWindow : Window
         Grid.SetRow(titleRow, 0);
 
         // ---- List identity row: same colour-dot language as QuickAdd and the task list ----
-        var listRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        var listRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
         listRow.Children.Add(new Border
         {
             Width = 10,
@@ -153,12 +159,14 @@ public sealed class TodoEditorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         status.Bind(TextBlock.FontSizeProperty, status.GetResourceObservable("FontSmall"));
-        status.Bind(TextBlock.ForegroundProperty, status.GetResourceObservable("MutedForegroundBrush"));
-        listRow.Children.Add(status);
+        var badge = new Border { Child = status, VerticalAlignment = VerticalAlignment.Center };
+        StyleControl(badge, "PillBadge");
+        badge.Classes.Add(draft.Completed ? "success" : "accent");
+        listRow.Children.Add(badge);
         Grid.SetRow(listRow, 1);
 
         // ---- Body ----
-        var body = new StackPanel { Spacing = 12 };
+        var body = new StackPanel { Spacing = 12, Margin = new Thickness(0, 12, 0, 0) };
         body.Children.Add(Field("标题", _title));
         body.Children.Add(BuildDueSection());
         body.Children.Add(BuildChecklistSection());
@@ -177,10 +185,16 @@ public sealed class TodoEditorWindow : Window
         Grid.SetColumn(footerRight, 1);
         footer.Children.Add(footerRight);
 
-        _convert = new Button { Content = "转为日程", IsVisible = allowConvertToEvent };
+        _convert = new Button
+        {
+            Content = "转为日程",
+            IsVisible = allowConvertToEvent,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         StyleControl(_convert, "CardGhostButton");
         _convert.Bind(Button.ForegroundProperty, _convert.GetResourceObservable("AccentTextBrush"));
-        ToolTip.SetTip(_convert, "复制标题、备注与截止日期到新建日程（原待办保留，不会删除）");
+        ToolTip.SetTip(_convert, "保留原待办，仅预填新建日程：复制标题、备注与截止日期（不会修改或删除原待办）");
         _convert.Click += (_, _) => ConvertToEvent();
         footer.Children.Add(_convert);
         Grid.SetRow(footer, 6);
@@ -216,7 +230,6 @@ public sealed class TodoEditorWindow : Window
 
         var root = new Grid
         {
-            Margin = new Thickness(16),
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto,Auto"),
             Children = { titleRow, listRow, _readOnlyBanner, scroll, _messageBanner, _discardBar, footer },
         };
@@ -268,6 +281,7 @@ public sealed class TodoEditorWindow : Window
             {
                 _changeDue.IsChecked = true;
                 _due.IsVisible = true;
+                _due.IsEnabled = _draft.CanEdit;
                 _due.SelectedDate = value;
                 MarkDirty();
             };
@@ -304,9 +318,17 @@ public sealed class TodoEditorWindow : Window
         };
         section.Children.Add(addRow);
 
-        _undo = new Button { Content = "撤销删除", IsEnabled = _draft.CanEdit, HorizontalAlignment = HorizontalAlignment.Left };
+        _undo = new Button { Content = "撤销删除", IsEnabled = _draft.CanEdit, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
         StyleControl(_undo, "CardGhostButton");
-        _undo.Click += (_, _) => { CommitRows(); _draft.UndoDelete(); MarkDirty(); Refresh(); };
+        _undo.Click += (_, _) =>
+        {
+            if (_undoDepth == 0) return;
+            CommitRows();
+            _draft.UndoDelete();
+            _undoDepth = Math.Max(0, _undoDepth - 1);
+            MarkDirty();
+            Refresh();
+        };
         section.Children.Add(_undo);
         return section;
     }
@@ -314,10 +336,11 @@ public sealed class TodoEditorWindow : Window
     private Control BuildNotesSection()
     {
         var panel = new StackPanel { Spacing = 6 };
-        var label = new TextBlock { Text = "备注" };
-        label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("MutedForegroundBrush"));
-        panel.Children.Add(label);
-        panel.Children.Add(_notes);
+        _notesPanel = new StackPanel { Spacing = 6 };
+        _notesLabel = new TextBlock { Text = "备注" };
+        _notesLabel.Bind(TextBlock.ForegroundProperty, _notesLabel.GetResourceObservable("MutedForegroundBrush"));
+        _notesPanel.Children.Add(_notesLabel);
+        _notesPanel.Children.Add(_notes);
         _convertPreview = new Button { Content = "逐行转为步骤（预览）" };
         StyleControl(_convertPreview, "CardGhostButton");
         _convertPreview.IsEnabled = _draft.CanEdit;
@@ -346,7 +369,18 @@ public sealed class TodoEditorWindow : Window
             ClearMessage();
             Refresh();
         };
-        panel.Children.Add(new WrapPanel { Margin = new Thickness(0, 2, 0, 0), Children = { _convertPreview, _confirm } });
+        _notesActions = new WrapPanel { Margin = new Thickness(0, 2, 0, 0), Children = { _convertPreview, _confirm } };
+        _notesPanel.Children.Add(_notesActions);
+        panel.Children.Add(_notesPanel);
+        _stepsHint = new TextBlock
+        {
+            Text = "步骤已保存在备注字段中（Markdown 清单）",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            IsVisible = false,
+        };
+        _stepsHint.Bind(TextBlock.ForegroundProperty, _stepsHint.GetResourceObservable("MutedForegroundBrush"));
+        panel.Children.Add(_stepsHint);
         return panel;
     }
 
@@ -429,12 +463,18 @@ public sealed class TodoEditorWindow : Window
     {
         _rows.Children.Clear();
         if (!_notes.IsVisible && _draft.Steps == null) _notes.Text = _draft.Description;
-        _notes.IsVisible = _draft.Steps == null;
-        _convertPreview.IsVisible = _notes.IsVisible;
-        if (!_notes.IsVisible) _confirm.IsVisible = false;
+        var stepsMode = _draft.Steps != null;
+        _notesPanel.IsVisible = !stepsMode;
+        _notes.IsVisible = !stepsMode;
+        _notesLabel.IsVisible = !stepsMode;
+        _notesActions.IsVisible = !stepsMode;
+        _convertPreview.IsVisible = !stepsMode;
+        _stepsHint.IsVisible = stepsMode;
+        if (stepsMode) _confirm.IsVisible = false;
+        _undo.IsVisible = _draft.CanEdit && _undoDepth > 0;
         UpdateNewStepsEnabled();
         var steps = _draft.Steps;
-        _progress.Text = steps == null ? "备注" : $"步骤 {steps.Count - _draft.Remaining}/{steps.Count}" + (steps.Count > 0 && _draft.Remaining == 0 && !_draft.Completed ? " · 可完成待办" : "");
+        _progress.Text = steps == null ? "步骤（可选）" : $"步骤 {steps.Count - _draft.Remaining}/{steps.Count}" + (steps.Count > 0 && _draft.Remaining == 0 && !_draft.Completed ? " · 可完成待办" : "");
         _emptySteps.IsVisible = steps == null || steps.Count == 0;
         if (steps == null) return;
         for (var i = 0; i < steps.Count; i++)
@@ -464,7 +504,13 @@ public sealed class TodoEditorWindow : Window
                 button.Click += (_, _) =>
                 {
                     CommitRows();
-                    if (delta == 0) _draft.DeleteStep(index); else _draft.MoveStep(index, delta);
+                    if (delta == 0)
+                    {
+                        var before = _draft.Steps?.Count ?? 0;
+                        _draft.DeleteStep(index);
+                        if ((_draft.Steps?.Count ?? 0) < before) _undoDepth++;
+                    }
+                    else _draft.MoveStep(index, delta);
                     MarkDirty();
                     Refresh();
                 };
@@ -478,7 +524,52 @@ public sealed class TodoEditorWindow : Window
     {
         text.FontStyle = done ? FontStyle.Italic : FontStyle.Normal;
         text.Opacity = done ? 0.65 : 1.0;
+        text.Classes.Set("completed", done);
         text.Bind(TextBox.ForegroundProperty, text.GetResourceObservable(done ? "MutedForegroundBrush" : "ForegroundBrush"));
+        if (done)
+        {
+            if (AdornerLayer.GetAdorner(text) is not StrikethroughAdorner)
+                AdornerLayer.SetAdorner(text, new StrikethroughAdorner());
+        }
+        else if (AdornerLayer.GetAdorner(text) is StrikethroughAdorner)
+        {
+            AdornerLayer.SetAdorner(text, null);
+        }
+    }
+
+    /// <summary>Avalonia's TextBox has no TextDecorations; a thin non-interactive adorner draws
+    /// the completed-step strike line over the text without changing the row's editing controls.</summary>
+    private sealed class StrikethroughAdorner : Control
+    {
+        public static readonly StyledProperty<IBrush?> StrokeProperty =
+            AvaloniaProperty.Register<StrikethroughAdorner, IBrush?>(nameof(Stroke));
+
+        public IBrush? Stroke
+        {
+            get => GetValue(StrokeProperty);
+            set => SetValue(StrokeProperty, value);
+        }
+
+        public StrikethroughAdorner()
+        {
+            IsHitTestVisible = false;
+            Focusable = false;
+            this.Bind(StrokeProperty, this.GetResourceObservable("MutedForegroundBrush"));
+        }
+
+        protected override Size MeasureOverride(Size availableSize) =>
+            new(double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width,
+                double.IsInfinity(availableSize.Height) ? 0 : availableSize.Height);
+
+        public override void Render(DrawingContext context)
+        {
+            var width = Bounds.Width;
+            var height = Bounds.Height;
+            if (width <= 14 || height <= 0) return;
+            var pen = new Pen(Stroke ?? Brushes.Gray, 1.2);
+            var y = Math.Round(height / 2) + 0.5;
+            context.DrawLine(pen, new Point(7, y), new Point(width - 7, y));
+        }
     }
 
     private void UpdateProgress()

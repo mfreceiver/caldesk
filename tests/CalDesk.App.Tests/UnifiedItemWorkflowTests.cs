@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -347,6 +348,228 @@ public sealed class UnifiedItemWorkflowTests
             Assert.False(window.IsVisible);
         }
         finally { if (window.IsVisible) window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TodoEditorWindowUsesSinglePaddingHidesOrphanNotesAndStrikesCompletedSteps()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("- [x] 收集资料\n- [ ] 整理文档");
+        var window = new TodoEditorWindow(draft);
+        window.Show();
+        try
+        {
+            // One 16px surface padding only (root carries neither extra padding nor margin).
+            var surface = Assert.IsType<Border>(window.Content);
+            Assert.Equal(new Thickness(16), surface.Padding);
+            var root = Assert.IsType<Grid>(surface.Child);
+            Assert.Equal(new Thickness(0), root.Margin);
+
+            // Step mode replaces the notes editor instead of leaving an orphan "备注" caption.
+            Assert.NotNull(draft.Steps);
+            Assert.False(Field<StackPanel>(window, "_notesPanel").IsVisible);
+            Assert.False(Field<TextBlock>(window, "_notesLabel").IsVisible);
+            Assert.False(Field<TextBox>(window, "_notes").IsVisible);
+            Assert.True(Field<TextBlock>(window, "_stepsHint").IsVisible);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.IsEffectivelyVisible && text.Text == "备注");
+
+            // Completed steps keep editing controls but receive a strike adorner and muted style.
+            var rows = Field<StackPanel>(window, "_rows");
+            var doneRow = Assert.IsType<StackPanel>(rows.Children[0]);
+            var doneText = Assert.IsType<TextBox>(doneRow.Children[1]);
+            var openRow = Assert.IsType<StackPanel>(rows.Children[1]);
+            var openText = Assert.IsType<TextBox>(openRow.Children[1]);
+            Assert.Equal("收集资料", doneText.Text);
+            Assert.Contains("completed", doneText.Classes);
+            Assert.Equal(FontStyle.Italic, doneText.FontStyle);
+            Assert.True(doneText.Opacity < 1);
+            var strike = Assert.IsAssignableFrom<Control>(Avalonia.Controls.Primitives.AdornerLayer.GetAdorner(doneText));
+            Assert.True(strike.Bounds.Width > 14 && strike.Bounds.Height > 0);
+            Assert.DoesNotContain("completed", openText.Classes);
+            Assert.Equal(FontStyle.Normal, openText.FontStyle);
+            Assert.Equal(1, openText.Opacity);
+            Assert.Null(Avalonia.Controls.Primitives.AdornerLayer.GetAdorner(openText));
+
+            // Status is a themed PillBadge (accent for open tasks) rather than bare text.
+            var badge = Assert.Single(window.GetVisualDescendants().OfType<Border>(),
+                border => border.Classes.Contains("accent") && border.Child is TextBlock { Text: "未完成" });
+            var status = Assert.IsType<TextBlock>(badge.Child);
+            Assert.True(window.TryFindResource("AccentTextBrush", window.ActualThemeVariant, out var accentText));
+            Assert.Same(accentText, status.Foreground);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TodoEditorWindowShowsUndoDeleteOnlyWhenAStepWasDeleted()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("- [ ] 第一步\n- [ ] 第二步");
+        var window = new TodoEditorWindow(draft);
+        window.Show();
+        try
+        {
+            var undo = Field<Button>(window, "_undo");
+            Assert.False(undo.IsVisible);
+            Assert.Equal(2, draft.Steps!.Count);
+
+            var firstRow = Assert.IsType<StackPanel>(Field<StackPanel>(window, "_rows").Children[0]);
+            firstRow.Children.OfType<Button>().Single(button => Equals(button.Content, "删除"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(undo.IsVisible);
+            Assert.Single(draft.Steps!);
+
+            Click(window, "撤销删除");
+            Assert.False(undo.IsVisible);
+            Assert.Equal(2, draft.Steps!.Count);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TodoEditorDateChipsAutoEnableDueEditingAndUpdateThePicker()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("备注");
+        Assert.False(draft.ChangeDue);
+        var window = new TodoEditorWindow(draft);
+        window.Show();
+        try
+        {
+            var changeDue = Field<CheckBox>(window, "_changeDue");
+            var due = Field<CalendarDatePicker>(window, "_due");
+            Assert.False(changeDue.IsChecked);
+            Assert.False(due.IsVisible);
+
+            Click(window, "无日期");
+            Assert.True(changeDue.IsChecked);
+            Assert.True(due.IsVisible);
+            Assert.Null(due.SelectedDate);
+
+            Click(window, "下周一");
+            Assert.True(changeDue.IsChecked);
+            Assert.True(due.IsVisible);
+            Assert.Equal(QuickAddViewModel.NextMonday(DateTime.Today), due.SelectedDate?.Date);
+
+            Click(window, "今天");
+            Assert.Equal(DateTime.Today, due.SelectedDate?.Date);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void QuickAddChipsHaveCapsuleSurfaceAndEventConversionIsNonDestructive()
+    {
+        using var fixture = new CalendarViewFixture();
+        var store = fixture.Harness.Store;
+        var events = new EventService(store.Events, store.SyncOperations, store);
+        var calendars = store.Calendars.GetAllAsync().GetAwaiter().GetResult().ToList();
+        var original = store.Events.FindByUidAsync(fixture.Personal.Id, "ongoing").GetAwaiter().GetResult()!;
+        var vm = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, calendars, _ => false);
+        vm.InitializeForEdit(original);
+        var window = new QuickAddWindow { DataContext = vm };
+        var closed = 0;
+        window.Closed += (_, _) => closed++;
+        vm.RequestClose += window.Close;
+        window.Show();
+        try
+        {
+            Button Chip(string label) => window.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.IsEffectivelyVisible && Equals(button.Content, label));
+
+            vm.EventTodayCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var todayChip = Chip("今天");
+            var tomorrowChip = Chip("明天");
+            Assert.Equal(new CornerRadius(12), todayChip.CornerRadius);
+            Assert.Equal(new Thickness(1), todayChip.BorderThickness);
+            Assert.Equal(new CornerRadius(12), tomorrowChip.CornerRadius);
+            Assert.True(window.TryFindResource("SubtleSurfaceBrush", window.ActualThemeVariant, out var subtle));
+            Assert.True(window.TryFindResource("BorderBrush", window.ActualThemeVariant, out var border));
+            Assert.True(window.TryFindResource("AccentSoftBrush", window.ActualThemeVariant, out var accentSoft));
+            Assert.True(window.TryFindResource("AccentTextBrush", window.ActualThemeVariant, out var accentText));
+            Assert.Contains("active", todayChip.Classes);
+            Assert.Same(accentSoft, todayChip.Background);
+            Assert.Same(accentText, todayChip.Foreground);
+            Assert.DoesNotContain("active", tomorrowChip.Classes);
+            Assert.Same(subtle, tomorrowChip.Background);
+            Assert.Same(border, tomorrowChip.BorderBrush);
+
+            vm.EventTomorrowCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain("active", todayChip.Classes);
+            Assert.Same(subtle, todayChip.Background);
+            Assert.Contains("active", tomorrowChip.Classes);
+            Assert.Same(accentSoft, tomorrowChip.Background);
+            Assert.Same(accentText, tomorrowChip.Foreground);
+            Assert.Equal(new CornerRadius(12), Chip("30m").CornerRadius);
+            Assert.Same(border, Chip("30m").BorderBrush);
+
+            // Snapshot current draft as a task; the original event stays untouched in the store.
+            var dueDate = fixture.Today.AddDays(2);
+            vm.Title = "复制后的标题";
+            vm.Notes = "复制后的备注";
+            vm.StartDate = dueDate.ToDateTime(TimeOnly.MinValue);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var convert = window.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "转为待办"));
+            Assert.True(convert.IsEffectivelyVisible);
+            Assert.Contains("保留原日程", ToolTip.GetTip(convert) as string);
+            ClickControl(window, convert);
+
+            Assert.Equal(1, closed);
+            Assert.False(window.IsVisible);
+            var snapshot = vm.TodoDraft;
+            Assert.NotNull(snapshot);
+            Assert.Equal("复制后的标题", snapshot.Title);
+            Assert.Equal("复制后的备注", snapshot.Notes);
+            Assert.Equal(dueDate, snapshot.Due);
+
+            var after = store.Events.FindByUidAsync(fixture.Personal.Id, "ongoing").GetAwaiter().GetResult()!;
+            Assert.Equal(original.Summary, after.Summary);
+            Assert.Equal(original.Description, after.Description);
+            Assert.Equal(original.StartUtc, after.StartUtc);
+            Assert.Equal(original.EndUtc, after.EndUtc);
+            Assert.Equal(original.Uid, after.Uid);
+
+            // A fresh task form seeded from the snapshot starts as todo with copied fields.
+            var bridgeVm = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, calendars, _ => false);
+            bridgeVm.InitializeForTodoFromEvent(snapshot);
+            Assert.True(bridgeVm.IsTodo);
+            Assert.Equal(snapshot.Title, bridgeVm.Title);
+            Assert.Equal(snapshot.Notes, bridgeVm.Notes);
+            Assert.Equal(dueDate, DateOnly.FromDateTime(bridgeVm.TodoDue!.Value));
+        }
+        finally { if (window.IsVisible) window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void QuickAddDoesNotOfferEventConversionWhenCreatingANewItem()
+    {
+        using var fixture = new CalendarViewFixture();
+        var store = fixture.Harness.Store;
+        var vm = new QuickAddViewModel(new EventService(store.Events, store.SyncOperations, store),
+            new AppSettings(), fixture.Harness.Runner, [fixture.Work]);
+        vm.InitializeForCreate(fixture.Today, fixture.Work);
+        var window = new QuickAddWindow { DataContext = vm };
+        window.Show();
+        try
+        {
+            Assert.False(vm.CanConvertToTodo);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && Equals(button.Content, "转为待办"));
+            vm.ConvertToTodoCommand.Execute(null);
+            Assert.Null(vm.TodoDraft);
+        }
+        finally { window.Close(); }
+    }
+
+    private static void ClickControl(Window window, Control control)
+    {
+        var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
+        Assert.NotNull(centre);
+        window.MouseMove(centre.Value);
+        window.MouseDown(centre.Value, MouseButton.Left);
+        window.MouseUp(centre.Value, MouseButton.Left);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
     }
 
     private static TodoItem ParseItem(string raw) =>

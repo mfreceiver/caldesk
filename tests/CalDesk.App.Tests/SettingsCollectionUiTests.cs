@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -547,6 +548,285 @@ public sealed class SettingsCollectionUiTests
                 // Account header text is present for the collection group.
                 Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
                     text => text.Text?.Contains("账户 ·", StringComparison.Ordinal) == true && text.IsEffectivelyVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_TodoEmptyStatesExplainSyncCreateAndFilter()
+    {
+        using var fixture = new CalendarViewFixture();
+        var emptyDirectory = NewSettingsDirectory();
+        var filteredDirectory = NewSettingsDirectory();
+        try
+        {
+            var emptyVm = NewViewModel(fixture, emptyDirectory);
+            await emptyVm.InitializeAsync();
+            Assert.Empty(emptyVm.TodoListRows);
+            Assert.True(emptyVm.HasNoTodoLists);
+            Assert.False(emptyVm.HasNoMatchingTodoLists);
+            Assert.True(emptyVm.HasTodoEmptyState);
+            Assert.Contains("尚未发现待办清单", emptyVm.TodoEmptyStateText);
+            Assert.Contains("先同步或新建清单", emptyVm.TodoEmptyStateText);
+
+            await SeedTodoListsAsync(fixture);
+            var filteredVm = NewViewModel(fixture, filteredDirectory);
+            await filteredVm.InitializeAsync();
+            Assert.False(filteredVm.HasNoTodoLists);
+            Assert.False(filteredVm.HasTodoEmptyState);
+
+            filteredVm.TodoSearchText = "不存在的清单";
+            Assert.Empty(filteredVm.FilteredTodoListRows);
+            Assert.True(filteredVm.HasNoMatchingTodoLists);
+            Assert.True(filteredVm.HasTodoEmptyState);
+            Assert.Contains("没有匹配的待办清单", filteredVm.TodoEmptyStateText);
+            Assert.Contains("0 / 2", filteredVm.FilteredTodoListCountText);
+
+            filteredVm.TodoSearchText = string.Empty;
+            Assert.Equal(2, filteredVm.FilteredTodoListRows.Count);
+            Assert.False(filteredVm.HasTodoEmptyState);
+        }
+        finally
+        {
+            Directory.Delete(emptyDirectory, true);
+            Directory.Delete(filteredDirectory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_RemoteDeleteUsesSafetySummaryToWarnAndBlockPendingItems()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            // A clean calendar with one cached event shows the count in the confirmation prompt.
+            var clean = new CalendarInfo
+            {
+                AccountId = fixture.Harness.Account.Id,
+                RemoteUrl = fixture.Harness.Account.ServerUrl.TrimEnd('/') + "/clean/",
+                DisplayName = "干净日历",
+                Color = "#2563EB",
+                IsSelected = true,
+            };
+            await fixture.Harness.Store.Calendars.UpsertAsync(clean, ct);
+            await fixture.Harness.Store.Events.UpsertAsync(new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = clean.Id,
+                Uid = "clean-event",
+                Summary = "已上传事项",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.Clean,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            }, ct);
+
+            var hooks = new RecordingHooks();
+            var prompts = new List<string>();
+            var vm = NewViewModel(fixture, directory, (message, _) =>
+            {
+                prompts.Add(message);
+                return true;
+            }, hooks);
+            await vm.InitializeAsync();
+
+            var cleanRow = vm.CalendarRows.Single(x => x.Id == clean.Id);
+            await vm.DeleteCalendarCommand.ExecuteAsync(cleanRow);
+            var cleanPrompt = Assert.Single(prompts);
+            Assert.Contains("缓存 1 项", cleanPrompt);
+            Assert.Contains("干净日历", cleanPrompt);
+            Assert.Equal(["delete-cal"], hooks.Calls);
+            Assert.DoesNotContain(cleanRow, vm.CalendarRows);
+            Assert.Equal(SettingsStatusKind.Success, vm.StatusKind);
+
+            // Conflict and pending-upload calendars are blocked before any confirmation/hook call.
+            var conflictRow = vm.CalendarRows.Single(x => x.Id == fixture.Work.Id);
+            await vm.DeleteCalendarCommand.ExecuteAsync(conflictRow);
+            Assert.Single(prompts);
+            Assert.Equal(["delete-cal"], hooks.Calls);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("1 条冲突", vm.StatusText);
+            Assert.Contains("已阻止删除", vm.StatusText);
+            Assert.Contains(conflictRow, vm.CalendarRows);
+
+            var pendingRow = vm.CalendarRows.Single(x => x.Id == fixture.Personal.Id);
+            await vm.DeleteCalendarCommand.ExecuteAsync(pendingRow);
+            Assert.Single(prompts);
+            Assert.Equal(["delete-cal"], hooks.Calls);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("未上传改动", vm.StatusText);
+            Assert.Contains("已阻止删除", vm.StatusText);
+
+            // A pending todo resource blocks the todo list delete for the same reason.
+            var work = vm.TodoListRows.Single(x => x.Name == "工作任务");
+            await fixture.Harness.Store.Todos.SaveDraftAsync(
+                fixture.Harness.Account.Id, work.Url!, "pending.ics",
+                "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:pending\r\nEND:VTODO\r\nEND:VCALENDAR", 0, ct);
+            await vm.DeleteTodoListCommand.ExecuteAsync(work);
+            Assert.Single(prompts);
+            Assert.DoesNotContain("delete-todo", hooks.Calls);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("待办清单仍有 1 条未上传改动和 0 条冲突", vm.StatusText);
+            Assert.Contains(work, vm.TodoListRows);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_DeleteTodoListShowsCacheCountAndCleansPreferences()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var account = fixture.Harness.Account;
+            var workUrl = account.ServerUrl + "tasks-work/";
+            var homeUrl = account.ServerUrl + "tasks-home/";
+
+            var settingsService = new SettingsService(directory);
+            var settings = new AppSettings();
+            settings.TodoPreferences[account.Id] = new TodoPreferences
+            {
+                DefaultList = workUrl,
+                LastUsedList = workUrl,
+                ShowOnCalendar = false,
+                VisibleLists = [workUrl, homeUrl],
+                ListColors = new Dictionary<string, string>
+                {
+                    [workUrl] = "#112233",
+                    [homeUrl] = "#445566",
+                },
+                ListOrder = [workUrl, homeUrl],
+                RemovedLists = ["legacy-removed"],
+            };
+            settingsService.SaveOrThrow(settings);
+
+            var hooks = new RecordingHooks();
+            var prompts = new List<string>();
+            var vm = NewViewModel(fixture, directory, (message, _) =>
+            {
+                prompts.Add(message);
+                return true;
+            }, hooks);
+            await vm.InitializeAsync();
+
+            var workRow = vm.TodoListRows.Single(x => x.Name == "工作任务");
+            await vm.DeleteTodoListCommand.ExecuteAsync(workRow);
+            var prompt = Assert.Single(prompts);
+            Assert.Contains("缓存 0 项", prompt);
+            Assert.Contains("工作任务", prompt);
+            Assert.Equal(["delete-todo"], hooks.Calls);
+            Assert.DoesNotContain(workRow, vm.TodoListRows);
+            Assert.Equal(SettingsStatusKind.Success, vm.StatusKind);
+
+            var persisted = new SettingsService(directory).Load().TodoPreferences[account.Id];
+            Assert.Null(persisted.DefaultList);
+            Assert.Null(persisted.LastUsedList);
+            Assert.False(persisted.ShowOnCalendar);
+            Assert.Equal([homeUrl], persisted.VisibleLists);
+            Assert.Equal("#445566", Assert.Single(persisted.ListColors!).Value);
+            Assert.Equal([homeUrl], persisted.ListOrder);
+            Assert.Equal(["legacy-removed"], persisted.RemovedLists);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void TodoPreferenceCleanup_RemovesOnlyTheDeletedListReferences()
+    {
+        var account = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var gone = "https://example.test/tasks/gone/";
+        var kept = "https://example.test/tasks/kept/";
+        var settings = new AppSettings();
+        settings.TodoPreferences[account] = new TodoPreferences
+        {
+            DefaultList = gone,
+            LastUsedList = gone,
+            ShowOnCalendar = false,
+            VisibleLists = [gone, kept],
+            ListColors = new Dictionary<string, string> { [gone] = "#111111", [kept] = "#222222" },
+            ListOrder = [gone, kept],
+            RemovedLists = [gone, "legacy"],
+        };
+        settings.TodoPreferences[other] = new TodoPreferences
+        {
+            DefaultList = gone,
+            VisibleLists = [gone],
+            RemovedLists = [gone],
+        };
+
+        Assert.True(CollectionManagementHooks.RemoveTodoPreferenceReferences(settings, account, gone));
+        Assert.False(CollectionManagementHooks.RemoveTodoPreferenceReferences(settings, account, gone));
+
+        var prefs = settings.TodoPreferences[account];
+        Assert.Null(prefs.DefaultList);
+        Assert.Null(prefs.LastUsedList);
+        Assert.False(prefs.ShowOnCalendar);
+        Assert.Equal([kept], prefs.VisibleLists);
+        Assert.Equal("#222222", Assert.Single(prefs.ListColors!).Value);
+        Assert.Equal([kept], prefs.ListOrder);
+        Assert.Equal(["legacy"], prefs.RemovedLists);
+
+        // Other accounts keep their own preferences untouched.
+        var otherPrefs = settings.TodoPreferences[other];
+        Assert.Equal(gone, otherPrefs.DefaultList);
+        Assert.Equal([gone], otherPrefs.VisibleLists);
+        Assert.Equal([gone], otherPrefs.RemovedLists);
+    }
+
+    [AvaloniaFact]
+    public async Task SettingsWindow_ExpandsAllCardsShowsEmptyStateAndCompactVersion()
+    {
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var vm = NewViewModel(fixture, directory);
+            await vm.InitializeAsync();
+            var window = new SettingsWindow { DataContext = vm };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                var expanders = window.GetVisualDescendants().OfType<Expander>().ToList();
+                Assert.Equal(3, expanders.Count);
+                foreach (var expander in expanders)
+                {
+                    expander.IsExpanded = true;
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Assert.All(expanders, x => Assert.True(x.IsExpanded));
+
+                var emptyHint = window.GetVisualDescendants().OfType<Border>()
+                    .Single(b => AutomationProperties.GetName(b) == "待办清单空态提示");
+                Assert.True(emptyHint.IsEffectivelyVisible);
+                var hintText = Assert.Single(emptyHint.GetVisualDescendants().OfType<TextBlock>());
+                Assert.Contains("尚未发现待办清单", hintText.Text);
+
+                var version = window.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(t => AutomationProperties.GetName(t) == "版本号");
+                Assert.Matches(@"^CalDesk \d+\.\d+\.\d+$", version.Text);
+                Assert.DoesNotContain("dirty", version.Text);
+                Assert.Equal(vm.VersionLabel, ToolTip.GetTip(version));
             }
             finally
             {

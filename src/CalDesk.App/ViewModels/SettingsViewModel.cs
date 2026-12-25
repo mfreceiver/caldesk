@@ -193,6 +193,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTheme = applyTheme;
         _confirm = confirm;
         CollectionHooks = collectionHooks;
+        if (collectionHooks is CollectionManagementHooks hooks)
+            hooks.AttachSettings(settingsService);
     }
 
     public async Task InitializeAsync()
@@ -474,6 +476,36 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public string CollectionsCountSummary => $"{CalendarRows.Count} 个日历 / {TodoListRows.Count} 个待办清单";
 
+    /// <summary>Compact footer label: keeps only the SemVer core (strips build metadata,
+    /// commit anchors and the source-tree dirty marker). The full <see cref="VersionLabel"/>
+    /// stays available as the tooltip, so the footer buttons never get squeezed.</summary>
+    public string FooterVersionLabel
+    {
+        get
+        {
+            var version = AppUpdate.DisplayVersion;
+            var plus = version.IndexOf('+');
+            if (plus >= 0) version = version[..plus];
+            var dash = version.IndexOf('-');
+            if (dash >= 0) version = version[..dash];
+            return $"CalDesk {version}";
+        }
+    }
+
+    public bool HasNoCalendars => CalendarRows.Count == 0;
+    public bool HasNoMatchingCalendars => CalendarRows.Count > 0 && FilteredCalendarRows.Count == 0;
+    public bool HasCalendarEmptyState => FilteredCalendarRows.Count == 0;
+    public string CalendarEmptyStateText => CalendarRows.Count == 0
+        ? "尚未发现日历，请先同步或新建日历。"
+        : "没有匹配的日历，可清空搜索条件。";
+
+    public bool HasNoTodoLists => TodoListRows.Count == 0;
+    public bool HasNoMatchingTodoLists => TodoListRows.Count > 0 && FilteredTodoListRows.Count == 0;
+    public bool HasTodoEmptyState => FilteredTodoListRows.Count == 0;
+    public string TodoEmptyStateText => TodoListRows.Count == 0
+        ? "尚未发现待办清单，请先同步或新建清单。"
+        : "没有匹配的待办清单，可清空搜索条件。";
+
     public string CollectionsSummaryText
     {
         get
@@ -509,6 +541,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(DefaultValuesSummaryText));
         OnPropertyChanged(nameof(FilteredCalendarCountText));
         OnPropertyChanged(nameof(FilteredTodoListCountText));
+        OnPropertyChanged(nameof(HasNoCalendars));
+        OnPropertyChanged(nameof(HasNoMatchingCalendars));
+        OnPropertyChanged(nameof(HasCalendarEmptyState));
+        OnPropertyChanged(nameof(CalendarEmptyStateText));
+        OnPropertyChanged(nameof(HasNoTodoLists));
+        OnPropertyChanged(nameof(HasNoMatchingTodoLists));
+        OnPropertyChanged(nameof(HasTodoEmptyState));
+        OnPropertyChanged(nameof(TodoEmptyStateText));
     }
 
     public string FilteredCalendarCountText =>
@@ -532,6 +572,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             FilteredCalendarRows.Add(row);
         }
         OnPropertyChanged(nameof(FilteredCalendarCountText));
+        OnPropertyChanged(nameof(HasNoCalendars));
+        OnPropertyChanged(nameof(HasNoMatchingCalendars));
+        OnPropertyChanged(nameof(HasCalendarEmptyState));
+        OnPropertyChanged(nameof(CalendarEmptyStateText));
     }
 
     private void RefreshFilteredTodoLists()
@@ -549,6 +593,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             FilteredTodoListRows.Add(row);
         }
         OnPropertyChanged(nameof(FilteredTodoListCountText));
+        OnPropertyChanged(nameof(HasNoTodoLists));
+        OnPropertyChanged(nameof(HasNoMatchingTodoLists));
+        OnPropertyChanged(nameof(HasTodoEmptyState));
+        OnPropertyChanged(nameof(TodoEmptyStateText));
     }
 
     private static bool Matches(string? value, string query) =>
@@ -843,7 +891,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _removedCalendars.Add(row.Id);
         _removedUrls.Add(CalendarDiscovery.CalendarUrlKey(row.RemoteUrl));
         CalendarRows.Remove(row);
-        FilteredCalendarRows.Remove(row);
+        RefreshFilteredCalendars();
         var selectedId = SelectedCalendar?.Id;
         Calendars = Calendars.Where(calendar => calendar.Id != row.Id).ToList();
         SelectedCalendar = Calendars.FirstOrDefault(calendar => calendar.Id == selectedId) ?? Calendars.FirstOrDefault();
@@ -1073,11 +1121,66 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private async Task<CollectionSafetySummary?> QueryCalendarSafetySummaryAsync(Guid calendarId)
+    {
+        try
+        {
+            if (_store.Calendars is not ICalendarCollectionManager manager)
+            {
+                SetStatus("当前日历仓储不支持安全删除。", SettingsStatusKind.Error);
+                return null;
+            }
+            // A calendar just created by an in-memory hook may not be persisted yet; the backend
+            // guard still enforces the same rules, so treat its summary as an empty clean one.
+            return await manager.GetCalendarSafetySummaryAsync(calendarId)
+                   ?? new CollectionSafetySummary(0, 0, 0, false, false);
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Log(ex, "Reading calendar safety summary");
+            SetStatus("读取日历安全信息失败：" + ex.Message, SettingsStatusKind.Error);
+            return null;
+        }
+    }
+
+    private async Task<CollectionSafetySummary?> QueryTodoSafetySummaryAsync(Guid accountId, string remoteUrl)
+    {
+        try
+        {
+            if (_store.Todos is not ITodoListManager manager)
+            {
+                SetStatus("当前待办仓储不支持安全删除。", SettingsStatusKind.Error);
+                return null;
+            }
+            return await manager.GetListSafetySummaryAsync(accountId, remoteUrl)
+                   ?? new CollectionSafetySummary(0, 0, 0, false, false);
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Log(ex, "Reading todo list safety summary");
+            SetStatus("读取待办清单安全信息失败：" + ex.Message, SettingsStatusKind.Error);
+            return null;
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanEdit))]
     private async Task DeleteCalendarAsync(CalendarRow? row)
     {
         if (row is null || CollectionHooks is null || IsBusy) return;
-        if (!_confirm($"将从服务器删除日历「{row.DisplayName}」以及其下所有事项，本机缓存也会被清理。此操作不可撤销，是否继续？", "删除远端日历"))
+        var summary = await QueryCalendarSafetySummaryAsync(row.Id);
+        if (summary is null) return;
+        if (summary.IsReadOnly)
+        {
+            SetStatus("该日历为只读，无法从服务器删除。", SettingsStatusKind.Warning);
+            return;
+        }
+        if (summary.HasPendingChanges)
+        {
+            SetStatus($"该日历仍有 {summary.PendingUploadCount} 条未上传改动和 {summary.ConflictCount} 条冲突，已阻止删除。请先同步或处理冲突后再试。",
+                SettingsStatusKind.Warning);
+            return;
+        }
+        if (!_confirm($"将从服务器删除日历「{row.DisplayName}」以及其下所有事项，本机缓存也会被清理（缓存 {summary.CachedItemCount} 项）。此操作不可撤销，是否继续？", "删除远端日历"))
             return;
         IsBusy = true;
         SetStatus("正在删除远端日历…", SettingsStatusKind.Progress);
@@ -1199,13 +1302,28 @@ public sealed partial class SettingsViewModel : ObservableObject
     private async Task DeleteTodoListAsync(TodoListRow? row)
     {
         if (row?.Url is not { Length: > 0 } url || CollectionHooks is null || _todoAccountId is not { } accountId || IsBusy) return;
-        if (!_confirm($"将从服务器删除待办清单「{row.Name}」以及其下所有待办，本机缓存也会被清理。此操作不可撤销，是否继续？", "删除远端待办清单"))
+        var summary = await QueryTodoSafetySummaryAsync(accountId, url);
+        if (summary is null) return;
+        if (summary.IsReadOnly)
+        {
+            SetStatus("该待办清单为只读，无法从服务器删除。", SettingsStatusKind.Warning);
+            return;
+        }
+        if (summary.HasPendingChanges)
+        {
+            SetStatus($"该待办清单仍有 {summary.PendingUploadCount} 条未上传改动和 {summary.ConflictCount} 条冲突，已阻止删除。请先同步或处理冲突后再试。",
+                SettingsStatusKind.Warning);
+            return;
+        }
+        if (!_confirm($"将从服务器删除待办清单「{row.Name}」以及其下所有待办，本机缓存也会被清理（缓存 {summary.CachedItemCount} 项）。此操作不可撤销，是否继续？", "删除远端待办清单"))
             return;
         IsBusy = true;
         SetStatus("正在删除远端待办清单…", SettingsStatusKind.Progress);
         try
         {
             await CollectionHooks.DeleteTodoListAsync(accountId, url);
+            if (CollectionManagementHooks.RemoveTodoPreferenceReferences(_settings, accountId, url))
+                _settingsService.Save(_settings);
             TodoListRows.Remove(row);
             FilteredTodoListRows.Remove(row);
             TodoDefaultOptions.Remove(row);

@@ -26,6 +26,9 @@ public enum RecurrencePick
     Custom,
 }
 
+/// <summary>A snapshot of an event, used to prefill a new task without touching the event.</summary>
+public sealed record EventTodoDraft(string Title, string Notes, DateOnly? Due);
+
 public sealed partial class QuickAddViewModel : ObservableObject
 {
     private readonly EventService _events;
@@ -48,13 +51,18 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [ObservableProperty] private string _listPlaceholder = "请选择清单";
     private bool _todoTargetInvalid;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced), nameof(CalendarEmpty))]
-    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    [NotifyPropertyChangedFor(nameof(IsEvent), nameof(HasEventAdvanced), nameof(CalendarEmpty), nameof(CanConvertToTodo),
+        nameof(TodoTodayActive), nameof(TodoTomorrowActive), nameof(TodoNextMondayActive), nameof(TodoNoDateActive),
+        nameof(EventTodayActive), nameof(EventTomorrowActive), nameof(EventNextMondayActive),
+        nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(ConvertToTodoCommand))]
     private bool _isTodo;
     public bool IsEvent => !IsTodo;
     public bool HasEventAdvanced => IsEvent && HasAdvanced;
     public bool CalendarEmpty => IsEvent && AvailableCalendars.Count == 0;
-    [ObservableProperty] private DateTime? _todoDue;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TodoTodayActive), nameof(TodoTomorrowActive), nameof(TodoNextMondayActive), nameof(TodoNoDateActive))]
+    private DateTime? _todoDue;
     [ObservableProperty] private IReadOnlyList<CalendarInfo> _todoLists = [];
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
@@ -215,18 +223,28 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private string _title = string.Empty;
     [ObservableProperty] private string _notes = string.Empty;
 
-    [ObservableProperty] private DateTime _startDate = DateTime.Today;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EventTodayActive), nameof(EventTomorrowActive), nameof(EventNextMondayActive),
+        nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
+    private DateTime _startDate = DateTime.Today;
 
     /// <summary>Start time of day; null while the time field is incomplete (design D17).</summary>
-    [ObservableProperty] private TimeOnly? _startTime;
-
-    [ObservableProperty] private DateTime _endDate = DateTime.Today;
-
-    /// <summary>End time of day; null while the time field is incomplete (design D17).</summary>
-    [ObservableProperty] private TimeOnly? _endTime;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
+    private TimeOnly? _startTime;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTime), nameof(StartLabel), nameof(EndLabel))]
+    [NotifyPropertyChangedFor(nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
+    private DateTime _endDate = DateTime.Today;
+
+    /// <summary>End time of day; null while the time field is incomplete (design D17).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
+    private TimeOnly? _endTime;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTime), nameof(StartLabel), nameof(EndLabel),
+        nameof(Duration30Active), nameof(Duration60Active), nameof(Duration120Active))]
     private bool _isAllDay;
 
     public bool HasTime => !IsAllDay;
@@ -244,12 +262,22 @@ public sealed partial class QuickAddViewModel : ObservableObject
         && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false });
     public bool CanDelete => !IsBusy && IsEditing && _moveStillCurrent is null && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
 
+    /// <summary>Editing an existing event can offer a non-destructive copy into a new task.</summary>
+    public bool CanConvertToTodo => IsEditing && IsEvent && !IsBusy;
+
+    /// <summary>Snapshot produced by "转为待办"; null unless that bridge was chosen.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand))]
+    private EventTodoDraft? _todoDraft;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanConvertToTodo))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand), nameof(ConvertToTodoCommand))]
     private bool _isBusy;
 
     [ObservableProperty] private string _location = string.Empty;
-    [ObservableProperty] private string _reminderText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReminderNoneActive), nameof(ReminderStartActive), nameof(Reminder15Active), nameof(Reminder60Active))]
+    private string _reminderText = string.Empty;
     [ObservableProperty] private RecurrencePick _repeat = RecurrencePick.None;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CalendarHint))]
@@ -260,8 +288,8 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private bool _hasAdvanced;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RepeatOptions), nameof(WindowTitle), nameof(CalendarHint))]
-    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand))]
+    [NotifyPropertyChangedFor(nameof(RepeatOptions), nameof(WindowTitle), nameof(CalendarHint), nameof(CanConvertToTodo))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand), nameof(ConvertToTodoCommand))]
     private bool _isEditing;
 
     /// <summary>User-visible validation message; null when ok.</summary>
@@ -274,6 +302,34 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [ObservableProperty] private bool _startTimeInvalid;
     [ObservableProperty] private bool _endTimeInvalid;
     [ObservableProperty] private bool _rangeInvalid;
+
+    // ── Chip highlights: the active shortcut mirrors the value currently in the draft ────────
+    public bool TodoTodayActive => TodoDue is { } todo && todo.Date == DateTime.Today;
+    public bool TodoTomorrowActive => TodoDue is { } todo && todo.Date == DateTime.Today.AddDays(1);
+    public bool TodoNextMondayActive => TodoDue is { } todo && todo.Date == NextMonday(DateTime.Today);
+    public bool TodoNoDateActive => TodoDue is null;
+
+    public bool EventTodayActive => IsEvent && StartDate.Date == DateTime.Today;
+    public bool EventTomorrowActive => IsEvent && StartDate.Date == DateTime.Today.AddDays(1);
+    public bool EventNextMondayActive => IsEvent && StartDate.Date == NextMonday(DateTime.Today);
+
+    public bool Duration30Active => HasDurationMinutes(30);
+    public bool Duration60Active => HasDurationMinutes(60);
+    public bool Duration120Active => HasDurationMinutes(120);
+
+    public bool ReminderNoneActive => string.IsNullOrWhiteSpace(ReminderText);
+    public bool ReminderStartActive => ReminderText.Trim() == "0";
+    public bool Reminder15Active => ReminderText.Trim() == "15";
+    public bool Reminder60Active => ReminderText.Trim() == "60";
+
+    private bool HasDurationMinutes(int minutes)
+    {
+        if (!IsEvent || IsAllDay || StartTime is not { } start || EndTime is not { } end || EndDate.Date != StartDate.Date)
+            return false;
+        var startAt = StartDate.Date.Add(start.ToTimeSpan());
+        var endAt = EndDate.Date.Add(end.ToTimeSpan());
+        return endAt - startAt == TimeSpan.FromMinutes(minutes);
+    }
 
     public QuickAddViewModel(EventService events, AppSettings settings, SyncRunner sync, List<CalendarInfo> calendars,
         Func<string, bool>? confirmDelete = null)
@@ -289,6 +345,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         _moveStillCurrent = null;
         _editing = null;
+        TodoDraft = null;
         IsEditing = false;
         _endUserEdited = false;
         _todoDateCleared = false;
@@ -349,9 +406,27 @@ public sealed partial class QuickAddViewModel : ObservableObject
         _endUserEdited = false;
     }
 
+    /// <summary>Prefills a new task from an event snapshot while keeping the original event intact.</summary>
+    public void InitializeForTodoFromEvent(EventTodoDraft draft)
+    {
+        var date = draft.Due ?? DateOnly.FromDateTime(DateTime.Today);
+        InitializeForCreate(date, null);
+        _isInitializing = true;
+        try
+        {
+            IsTodo = true;
+            Title = draft.Title;
+            Notes = draft.Notes;
+            TodoDue = draft.Due?.ToDateTime(TimeOnly.MinValue);
+        }
+        finally { _isInitializing = false; }
+        _todoDateCleared = draft.Due is null;
+    }
+
     public void InitializeForEdit(CalendarEvent evt)
     {
         _moveStillCurrent = null;
+        TodoDraft = null;
         _editing = evt;
         _editingCalendar = _calendars.FirstOrDefault(c => c.Id == evt.CalendarId);
         IsEditing = true;
@@ -608,6 +683,15 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
     [RelayCommand]
     private void More() => HasAdvanced = !HasAdvanced;
+
+    /// <summary>Snapshots the current event draft for a fresh task; never edits or deletes the event.</summary>
+    [RelayCommand(CanExecute = nameof(CanConvertToTodo))]
+    private void ConvertToTodo()
+    {
+        if (!CanConvertToTodo) return;
+        TodoDraft = new EventTodoDraft(Title ?? string.Empty, Notes ?? string.Empty, DateOnly.FromDateTime(StartDate));
+        RequestClose?.Invoke();
+    }
 
     [RelayCommand]
     private void SetReminder(string? value) => ReminderText = value ?? string.Empty;

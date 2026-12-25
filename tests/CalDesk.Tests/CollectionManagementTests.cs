@@ -80,6 +80,38 @@ public sealed class CollectionManagementTests
         Assert.Throws<CollectionOperationException>(() => RequestBodies.PropPatch(new CollectionUpdateRequest(DisplayName: "")));
     }
 
+    [Fact]
+    public void RequestBodies_RoundTripsNonAsciiDisplayNameAndDescription()
+    {
+        XNamespace dav = "DAV:";
+        XNamespace cal = "urn:ietf:params:xml:ns:caldav";
+
+        var create = RequestBodies.MkCalendar(new CollectionCreateRequest(
+            CollectionKind.TodoList,
+            "周末待办 🎯",
+            "#aabbcc",
+            "中文描述：第一行\n第二行 & <注意> 😀"));
+        Assert.Contains("encoding=\"utf-8\"", create);
+        Assert.Contains("周末待办 🎯", create);
+        Assert.Contains("中文描述：第一行\n第二行 &amp; &lt;注意&gt; 😀", create);
+        var createDoc = XDocument.Parse(create);
+        Assert.Equal("周末待办 🎯", createDoc.Descendants(dav + "displayname").Single().Value);
+        Assert.Equal("中文描述：第一行\n第二行 & <注意> 😀", createDoc.Descendants(cal + "calendar-description").Single().Value);
+
+        var patch = RequestBodies.PropPatch(new CollectionUpdateRequest(
+            DisplayName: "工作日历 🗓️",
+            ColorHex: "#ddeeff",
+            Description: "任务清单：买菜 🥬 & <提醒>"));
+        Assert.Contains("工作日历 🗓️", patch);
+        Assert.Contains("任务清单：买菜 🥬 &amp; &lt;提醒&gt;", patch);
+        var patchDoc = XDocument.Parse(patch);
+        Assert.Equal("工作日历 🗓️", patchDoc.Descendants(dav + "displayname").Single().Value);
+        Assert.Equal("任务清单：买菜 🥬 & <提醒>", patchDoc.Descendants(cal + "calendar-description").Single().Value);
+
+        var encoded = Encoding.UTF8.GetBytes(create);
+        Assert.Equal(create, Encoding.UTF8.GetString(encoded));
+    }
+
     // ---- protocol tests against a loopback server -------------------------
 
     [Fact]
@@ -118,6 +150,105 @@ public sealed class CollectionManagementTests
         using var http = new HttpClient();
         var ex = await Assert.ThrowsAsync<CollectionOperationException>(() => NewClient(server, http).DiscoverHomeSetAsync());
         Assert.Equal(CollectionOperationError.SafetyBlocked, ex.Error);
+    }
+
+    [Fact]
+    public async Task DiscoverAndCreate_JoinHomeWithoutTrailingSlashAndPreserveUtf8()
+    {
+        const string displayName = "回读日历 📅";
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", "<d:href>/principals/alice</d:href>", "DAV:"));
+            if (req.Path == "/principals/alice")
+                return DavXml(MultistatusResponse("/principals/alice", "calendar-home-set", "<d:href>/calendars/alice</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "MKCALENDAR")
+                return new LoopbackDavServer.Response(201);
+            if (req.Method == "PROPFIND" && req.Path.StartsWith("/calendars/alice/", StringComparison.Ordinal))
+                return DavXml($"""<d:response><d:href>{req.Path}</d:href><d:propstat><d:prop><d:displayname>{displayName}</d:displayname><ical:calendar-color xmlns:ical="http://apple.com/ns/ical/">#123456</ical:calendar-color></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>""");
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var client = NewClient(server, http);
+        var home = await client.DiscoverHomeSetAsync();
+        Assert.Equal(new Uri(server.Origin + "calendars/alice/"), home);
+        Assert.Contains(server.Requests, r => r.Method == "PROPFIND" && r.Path == "/principals/alice");
+        Assert.DoesNotContain(server.Requests, r => r.Path == "/principals/alice/");
+
+        var created = await client.CreateCollectionAsync(new CollectionCreateRequest(
+            CollectionKind.TodoList,
+            "周末待办 & <提醒>",
+            "#aabbcc",
+            "中文描述 & <xml> 😀"));
+
+        var mk = Assert.Single(server.Requests, r => r.Method == "MKCALENDAR");
+        Assert.StartsWith("/calendars/alice/", mk.Path);
+        Assert.EndsWith("/", mk.Path);
+        Assert.DoesNotContain("/calendars/alicecalendar", mk.Path);
+        var bodyDoc = XDocument.Parse(mk.Body);
+        XNamespace dav = "DAV:";
+        XNamespace cal = "urn:ietf:params:xml:ns:caldav";
+        Assert.Equal("周末待办 & <提醒>", bodyDoc.Descendants(dav + "displayname").Single().Value);
+        Assert.Equal("中文描述 & <xml> 😀", bodyDoc.Descendants(cal + "calendar-description").Single().Value);
+        Assert.Contains("周末待办 &amp; &lt;提醒&gt;", mk.Body);
+        Assert.Equal(displayName, created.DisplayName);
+        Assert.Equal("#123456", created.Color);
+        var createdUri = new Uri(created.RemoteUrl);
+        Assert.StartsWith("/calendars/alice/", createdUri.AbsolutePath);
+        Assert.NotEqual("/calendars/alice/", createdUri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task CreateCollection_AdoptsSafeSameOriginLocationHeader()
+    {
+        const string canonicalPath = "/calendars/alice/%E4%B8%AD%E6%96%87%20cal/";
+        const string readBackName = "规范化日历 🗓️";
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "MKCALENDAR")
+                return new LoopbackDavServer.Response(201, Headers: new Dictionary<string, string> { ["Location"] = canonicalPath.TrimEnd('/') });
+            if (req.Method == "PROPFIND" && req.Path == canonicalPath)
+                return DavXml($"""<d:response><d:href>{canonicalPath}</d:href><d:propstat><d:prop><d:displayname>{readBackName}</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>""");
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var created = await NewClient(server, http).CreateCollectionAsync(new CollectionCreateRequest(CollectionKind.EventCalendar, "Location Test"));
+
+        Assert.Equal(server.Origin + canonicalPath.TrimStart('/'), created.RemoteUrl);
+        Assert.Equal(readBackName, created.DisplayName);
+        Assert.Contains(server.Requests, r => r.Method == "PROPFIND" && r.Path == canonicalPath);
+    }
+
+    [Theory]
+    [InlineData("http://evil.example/calendars/alice/evil/")]
+    [InlineData("/calendars/bob/evil/")]
+    [InlineData("/calendars/alice/")]
+    [InlineData("/calendars/alice2/evil/")]
+    [InlineData("/calendars/alice/%2e%2e/bob/evil/")]
+    public async Task CreateCollection_RejectsUnsafeLocationHeader(string location)
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "MKCALENDAR")
+                return new LoopbackDavServer.Response(201, Headers: new Dictionary<string, string> { ["Location"] = location });
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+            NewClient(server, http).CreateCollectionAsync(new CollectionCreateRequest(CollectionKind.EventCalendar, "Unsafe Location")));
+        Assert.Equal(CollectionOperationError.SafetyBlocked, ex.Error);
+        Assert.DoesNotContain(server.Requests, r => r.Method == "PROPFIND" && r.Path.StartsWith(HomePath, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -346,6 +477,115 @@ public sealed class CollectionManagementTests
         Assert.Empty(server.Requests);
     }
 
+    [Fact]
+    public async Task UpdateCollection_AcceptsHrefCaseAndXmlPrefixVariantsInMultistatus()
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Method != "PROPPATCH")
+            {
+                return new LoopbackDavServer.Response(404);
+            }
+
+            var host = req.Headers["Host"].ToUpperInvariant();
+            var href = $"HTTP://{host}/calendars/alice/work";
+            var xml = $"""<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:" xmlns:CS="urn:ietf:params:xml:ns:caldav" xmlns:A="http://apple.com/ns/ical/"><D:response><D:href>{href}</D:href><D:propstat><D:prop><A:calendar-color/><CS:calendar-description/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><D:displayname/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>""";
+            return new LoopbackDavServer.Response(207, xml);
+        });
+
+        var origin = $"http://localhost:{server.Port}/";
+        var account = new Account
+        {
+            Id = server.AccountId,
+            ServerUrl = origin,
+            Username = "alice",
+            CredentialTarget = "test",
+        };
+        using var http = new HttpClient();
+        var client = new CalDavClient(account, http, new Uri(origin));
+        var calendar = new CalendarInfo
+        {
+            AccountId = server.AccountId,
+            RemoteUrl = origin + "calendars/alice/work/",
+            DisplayName = "Old",
+        };
+
+        var updated = await client.UpdateCollectionAsync(calendar, new CollectionUpdateRequest("Renamed", "#abcdef", "desc"));
+
+        Assert.Equal("Renamed", updated.DisplayName);
+        Assert.Equal("#ABCDEF", updated.Color);
+        Assert.Equal("/calendars/alice/work/", Assert.Single(server.Requests, r => r.Method == "PROPPATCH").Path);
+    }
+
+    [Fact]
+    public async Task UpdateCollection_MatchesPercentEncodedPropPatchHref()
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Method == "PROPPATCH")
+            {
+                return DavXml("""<d:response><d:href>/calendars/alice/my%3Acal</d:href><d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>""");
+            }
+
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var calendar = new CalendarInfo
+        {
+            AccountId = server.AccountId,
+            RemoteUrl = server.Origin + "calendars/alice/my:cal/",
+        };
+
+        var updated = await NewClient(server, http).UpdateCollectionAsync(calendar, new CollectionUpdateRequest("Renamed"));
+
+        Assert.Equal("Renamed", updated.DisplayName);
+        Assert.Equal("/calendars/alice/my:cal/", Assert.Single(server.Requests, r => r.Method == "PROPPATCH").Path);
+    }
+
+    [Fact]
+    public async Task UpdateCollection_RoundTripsUtf8DisplayNameAndDescription()
+    {
+        const string displayName = "更新后的日历 🗓️";
+        const string description = "中文描述：第一行\n第二行 & <注意> 😀";
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Method == "PROPPATCH")
+            {
+                return PropPatchResult(req.Path, ("displayname", 200), ("calendar-color", 200), ("calendar-description", 200));
+            }
+
+            if (req.Method == "PROPFIND")
+            {
+                return DavXml($"""<d:response><d:href>{req.Path}</d:href><d:propstat><d:prop><d:displayname>{displayName}</d:displayname><ical:calendar-color xmlns:ical="http://apple.com/ns/ical/">#AABBCC</ical:calendar-color></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>""");
+            }
+
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var calendar = new CalendarInfo
+        {
+            AccountId = server.AccountId,
+            RemoteUrl = server.Origin + "calendars/alice/work/",
+        };
+
+        var updated = await NewClient(server, http).UpdateCollectionAsync(
+            calendar,
+            new CollectionUpdateRequest(displayName, "#aabbcc", description));
+
+        var patch = Assert.Single(server.Requests, r => r.Method == "PROPPATCH");
+        var patchDoc = XDocument.Parse(patch.Body);
+        XNamespace dav = "DAV:";
+        XNamespace cal = "urn:ietf:params:xml:ns:caldav";
+        Assert.Equal(displayName, patchDoc.Descendants(dav + "displayname").Single().Value);
+        Assert.Equal(description, patchDoc.Descendants(cal + "calendar-description").Single().Value);
+        Assert.Contains("&amp;", patch.Body);
+        Assert.Contains("&lt;注意&gt;", patch.Body);
+        Assert.Equal(displayName, updated.DisplayName);
+        Assert.Equal("#AABBCC", updated.Color);
+    }
+
     [Theory]
     [InlineData(204, false)]
     [InlineData(404, false)]
@@ -388,6 +628,7 @@ public sealed class CollectionManagementTests
     [InlineData("outside")]
     [InlineData("dotdot")]
     [InlineData("cross-origin")]
+    [InlineData("sibling-prefix")]
     [InlineData("query")]
     public async Task DeleteCollection_RefusesUnsafeTargetsBeforeDelete(string kind)
     {
@@ -406,6 +647,7 @@ public sealed class CollectionManagementTests
             "outside" => server.Origin + "calendars/bob/",
             "dotdot" => server.Origin + "calendars/alice/%2e%2e/bob/",
             "cross-origin" => "http://evil.example/calendars/alice/work/",
+            "sibling-prefix" => server.Origin + "calendars/alice2/work/",
             _ => server.Origin + "calendars/alice/work/?x=1",
         };
 
@@ -455,6 +697,76 @@ public sealed class CollectionManagementTests
         var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
             NewClient(server, http).DeleteCollectionAsync(new CalendarInfo { AccountId = server.AccountId, RemoteUrl = server.Origin + "calendars/alice/work/" }));
         Assert.Equal(CollectionOperationError.InvalidResponse, ex.Error);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("<not-xml")]
+    [InlineData("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"/>")]
+    public async Task DeleteCollection_RejectsMultistatusWithEmptyOrInvalidBody(string? body)
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "DELETE")
+                return new LoopbackDavServer.Response(207, body);
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+            NewClient(server, http).DeleteCollectionAsync(new CalendarInfo { AccountId = server.AccountId, RemoteUrl = server.Origin + "calendars/alice/work/" }));
+        Assert.Equal(CollectionOperationError.InvalidResponse, ex.Error);
+    }
+
+    [Fact]
+    public async Task DeleteCollection_RejectsMultistatusWithoutTargetHref()
+    {
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "DELETE")
+                return DavXml("""<d:response><d:status>HTTP/1.1 200 OK</d:status></d:response>""");
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+            NewClient(server, http).DeleteCollectionAsync(new CalendarInfo { AccountId = server.AccountId, RemoteUrl = server.Origin + "calendars/alice/work/" }));
+        Assert.Equal(CollectionOperationError.InvalidResponse, ex.Error);
+    }
+
+    [Fact]
+    public async Task DeleteCollection_AllowsSafePercentEncodedPathWithinHome()
+    {
+        const string collectionPath = "/calendars/alice/%E4%B8%AD%E6%96%87%20cal/";
+        await using var server = new LoopbackDavServer(req =>
+        {
+            if (req.Path == "/.well-known/caldav")
+                return DavXml(MultistatusResponse("/", "current-user-principal", $"<d:href>{PrincipalPath}</d:href>", "DAV:"));
+            if (req.Path == PrincipalPath)
+                return DavXml(MultistatusResponse(PrincipalPath, "calendar-home-set", $"<d:href>{HomePath}</d:href>", "urn:ietf:params:xml:ns:caldav"));
+            if (req.Method == "DELETE")
+                return new LoopbackDavServer.Response(204);
+            return new LoopbackDavServer.Response(404);
+        });
+
+        using var http = new HttpClient();
+        await NewClient(server, http).DeleteCollectionAsync(new CalendarInfo
+        {
+            AccountId = server.AccountId,
+            RemoteUrl = server.Origin + collectionPath.TrimStart('/'),
+        });
+
+        Assert.Equal(collectionPath, Assert.Single(server.Requests, r => r.Method == "DELETE").Path);
     }
 
     // ---- storage tests against real SQLite --------------------------------
@@ -798,7 +1110,16 @@ public sealed class CollectionManagementTests
                         507 => "Insufficient Storage",
                         _ => "Status",
                     };
-                    var head = $"HTTP/1.1 {response.Status} {reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
+                    var extraHeaders = new StringBuilder();
+                    if (response.Headers is not null)
+                    {
+                        foreach (var (name, value) in response.Headers)
+                        {
+                            extraHeaders.Append($"{name}: {value}\r\n");
+                        }
+                    }
+
+                    var head = $"HTTP/1.1 {response.Status} {reason}\r\nContent-Type: {response.ContentType}\r\nContent-Length: {payload.Length}\r\n{extraHeaders}Connection: close\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
                     if (payload.Length > 0) await stream.WriteAsync(payload);
                     await stream.FlushAsync();
@@ -840,6 +1161,10 @@ public sealed class CollectionManagementTests
 
         public sealed record Request(string Method, string Path, string Body, Dictionary<string, string> Headers);
 
-        public sealed record Response(int Status, string? Body = null, string ContentType = "application/xml; charset=utf-8");
+        public sealed record Response(
+            int Status,
+            string? Body = null,
+            string ContentType = "application/xml; charset=utf-8",
+            IReadOnlyDictionary<string, string>? Headers = null);
     }
 }

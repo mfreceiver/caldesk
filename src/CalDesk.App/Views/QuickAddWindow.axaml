@@ -19,10 +19,75 @@
         <Style Selector="ComboBox">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
+        <!-- Shortcut chips: compact capsules with a subtle fill and 1px border, an accent
+             highlight for the value that matches the draft, and the regular hover/pressed states. -->
         <Style Selector="Button.chip">
-            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Padding" Value="8,2" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SubtleSurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel>
+                        <Border Name="PART_FocusRing" IsVisible="False" IsHitTestVisible="False"
+                                CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource AccentBrush}"
+                                Margin="-2" />
+                        <Border Name="PART_Border" CornerRadius="12"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Name="PART_ContentPresenter"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.chip:pointerover">
+            <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        </Style>
+        <Style Selector="Button.chip:pressed">
+            <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+        </Style>
+        <Style Selector="Button.chip:focus-visible /template/ Border#PART_FocusRing">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Button.chip:disabled">
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+        <Style Selector="Button.chip.active">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+        </Style>
+        <Style Selector="Button.chip.active:pointerover">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+        </Style>
+        <Style Selector="Button.chip.active:pressed">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+        </Style>
+        <Style Selector="Button.more">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
         </Style>
         <Style Selector="TextBox.invalid">
             <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
@@ -102,10 +167,10 @@
                         <CalendarDatePicker Grid.Row="2" Grid.Column="1" Margin="0,12,0,0" Name="TodoPicker" Theme="{StaticResource CardDatePicker}"
                                             PlaceholderText="无日期" SelectedDate="{Binding TodoDue, Mode=TwoWay}" AutomationProperties.Name="截止日期" />
                         <WrapPanel Grid.Row="3" Grid.Column="1" Margin="0,6,0,0">
-                            <Button Content="今天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTodayCommand}" Margin="0,0,4,4" />
-                            <Button Content="明天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTomorrowCommand}" Margin="0,0,4,4" />
-                            <Button Content="下周一" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNextMondayCommand}" Margin="0,0,4,4" />
-                            <Button Content="无日期" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNoDateCommand}" Margin="0,0,4,4" />
+                            <Button Content="今天" Classes="chip" Classes.active="{Binding TodoTodayActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTodayCommand}" Margin="0,0,4,4" />
+                            <Button Content="明天" Classes="chip" Classes.active="{Binding TodoTomorrowActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoTomorrowCommand}" Margin="0,0,4,4" />
+                            <Button Content="下周一" Classes="chip" Classes.active="{Binding TodoNextMondayActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNextMondayCommand}" Margin="0,0,4,4" />
+                            <Button Content="无日期" Classes="chip" Classes.active="{Binding TodoNoDateActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding TodoNoDateCommand}" Margin="0,0,4,4" />
                         </WrapPanel>
                     </Grid>
 
@@ -136,16 +201,16 @@
                     <!-- 快捷日期与时长 -->
                     <StackPanel IsVisible="{Binding IsEvent}" Grid.Row="5" Margin="64,0,0,12" Spacing="4">
                         <WrapPanel>
-                            <Button Content="今天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTodayCommand}" Margin="0,0,4,4" />
-                            <Button Content="明天" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTomorrowCommand}" Margin="0,0,4,4" />
-                            <Button Content="下周一" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding EventNextMondayCommand}" Margin="0,0,4,4" />
+                            <Button Content="今天" Classes="chip" Classes.active="{Binding EventTodayActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTodayCommand}" Margin="0,0,4,4" />
+                            <Button Content="明天" Classes="chip" Classes.active="{Binding EventTomorrowActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding EventTomorrowCommand}" Margin="0,0,4,4" />
+                            <Button Content="下周一" Classes="chip" Classes.active="{Binding EventNextMondayActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding EventNextMondayCommand}" Margin="0,0,4,4" />
                         </WrapPanel>
                         <WrapPanel IsVisible="{Binding HasTime}">
                             <TextBlock Text="时长" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}"
                                        VerticalAlignment="Center" Margin="0,0,6,4" />
-                            <Button Content="30m" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="30" Margin="0,0,4,4" />
-                            <Button Content="1h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="60" Margin="0,0,4,4" />
-                            <Button Content="2h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="120" Margin="0,0,4,4" />
+                            <Button Content="30m" Classes="chip" Classes.active="{Binding Duration30Active}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="30" Margin="0,0,4,4" />
+                            <Button Content="1h" Classes="chip" Classes.active="{Binding Duration60Active}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="60" Margin="0,0,4,4" />
+                            <Button Content="2h" Classes="chip" Classes.active="{Binding Duration120Active}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetDurationCommand}" CommandParameter="120" Margin="0,0,4,4" />
                         </WrapPanel>
                     </StackPanel>
 
@@ -184,10 +249,10 @@
                             <TextBox Theme="{StaticResource CardTextBox}" AutomationProperties.Name="提前提醒分钟数" Text="{Binding ReminderText}"
                                      PlaceholderText="留空为无提醒" />
                             <WrapPanel>
-                                <Button Content="无提醒" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" Margin="0,0,4,4" />
-                                <Button Content="开始时" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="0" Margin="0,0,4,4" />
-                                <Button Content="15m" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="15" Margin="0,0,4,4" />
-                                <Button Content="1h" Classes="chip" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="60" Margin="0,0,4,4" />
+                                <Button Content="无提醒" Classes="chip" Classes.active="{Binding ReminderNoneActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" Margin="0,0,4,4" />
+                                <Button Content="开始时" Classes="chip" Classes.active="{Binding ReminderStartActive}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="0" Margin="0,0,4,4" />
+                                <Button Content="15m" Classes="chip" Classes.active="{Binding Reminder15Active}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="15" Margin="0,0,4,4" />
+                                <Button Content="1h" Classes="chip" Classes.active="{Binding Reminder60Active}" Theme="{StaticResource CardGhostButton}" Command="{Binding SetReminderCommand}" CommandParameter="60" Margin="0,0,4,4" />
                             </WrapPanel>
                             <TextBlock Text="提前分钟数，负数为开始后，留空为无提醒" TextWrapping="Wrap"
                                        FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource MutedForegroundBrush}" />
@@ -215,8 +280,8 @@
                         </ComboBox>
                     </Grid>
 
-                    <Button IsVisible="{Binding IsEvent}" Grid.Row="11" Content="{Binding AdvancedLabel}" Theme="{StaticResource CardGhostButton}"
-                            Command="{Binding MoreCommand}" Foreground="{DynamicResource AccentTextBrush}"
+                    <Button IsVisible="{Binding IsEvent}" Grid.Row="11" Classes="more" Content="{Binding AdvancedLabel}"
+                            Theme="{StaticResource CardGhostButton}" Command="{Binding MoreCommand}"
                             HorizontalAlignment="Left" Margin="64,0,0,8" />
                 </Grid>
             </ScrollViewer>
@@ -233,6 +298,10 @@
             <Grid Grid.Row="3" Margin="0,16,0,0" ColumnDefinitions="*,Auto">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <CheckBox IsVisible="{Binding IsEvent}" Content="全天" Theme="{StaticResource CardCheckBox}" IsChecked="{Binding IsAllDay}" Margin="0,0,12,0" />
+                    <Button Content="转为待办" Theme="{StaticResource CardGhostButton}" Command="{Binding ConvertToTodoCommand}"
+                            Foreground="{DynamicResource AccentTextBrush}" IsVisible="{Binding IsEditing}" Margin="0,0,4,0"
+                            ToolTip.Tip="保留原日程，仅预填新建待办：复制标题、备注与日期（不会修改或删除原日程）"
+                            AutomationProperties.Name="转为待办" />
                     <Button Content="删除" Theme="{StaticResource CardGhostButton}" Command="{Binding DeleteCommand}"
                             Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding IsEditing}" />
                 </StackPanel>

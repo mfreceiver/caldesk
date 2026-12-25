@@ -1,3 +1,4 @@
+using CalDesk.App.Models;
 using CalDesk.App.ViewModels;
 using CalDesk.CalDav;
 using CalDesk.Core.Models;
@@ -17,6 +18,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
     private readonly ICalDavClientFactory _factory;
     private readonly Action? _changed;
     private readonly Func<CancellationToken, Task>? _refreshTodos;
+    private SettingsService? _settingsService;
 
     public CollectionManagementHooks(
         StorageServices store,
@@ -28,6 +30,55 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _changed = changed;
         _refreshTodos = refreshTodos;
+    }
+
+    /// <summary>Lets remote collection mutations keep the persisted todo preferences in step
+    /// with the storage row they removed (the dialog passes its settings service on startup).</summary>
+    internal void AttachSettings(SettingsService settingsService) =>
+        _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
+
+    private void RemoveDeletedTodoPreferences(Guid accountId, string remoteUrl)
+    {
+        if (_settingsService is null) return;
+        var settings = _settingsService.Current;
+        if (RemoveTodoPreferenceReferences(settings, accountId, remoteUrl))
+            _settingsService.Save(settings);
+    }
+
+    /// <summary>Drops every reference to a remote todo list that was deleted successfully:
+    /// default/last-used, visibility, local colour override, ordering and the local tombstone.
+    /// Re-discovering or recreating the same URL later then starts from a clean preference state.</summary>
+    internal static bool RemoveTodoPreferenceReferences(AppSettings settings, Guid accountId, string remoteUrl)
+    {
+        if (!settings.TodoPreferences.TryGetValue(accountId, out var preferences))
+            return false;
+
+        var changed = false;
+        if (string.Equals(preferences.DefaultList, remoteUrl, StringComparison.Ordinal))
+        {
+            preferences.DefaultList = null;
+            changed = true;
+        }
+        if (string.Equals(preferences.LastUsedList, remoteUrl, StringComparison.Ordinal))
+        {
+            preferences.LastUsedList = null;
+            changed = true;
+        }
+        if (preferences.VisibleLists is { } visible && visible.RemoveAll(x => string.Equals(x, remoteUrl, StringComparison.Ordinal)) > 0)
+        {
+            if (visible.Count == 0) preferences.VisibleLists = null;
+            changed = true;
+        }
+        if (preferences.ListColors is { } colors && colors.Remove(remoteUrl))
+            changed = true;
+        if (preferences.ListOrder is { } order && order.RemoveAll(x => string.Equals(x, remoteUrl, StringComparison.Ordinal)) > 0)
+            changed = true;
+        if (preferences.RemovedLists is { } removed && removed.RemoveAll(x => string.Equals(x, remoteUrl, StringComparison.Ordinal)) > 0)
+        {
+            if (removed.Count == 0) preferences.RemovedLists = null;
+            changed = true;
+        }
+        return changed;
     }
 
     public async Task<CalendarInfo> CreateCalendarAsync(Guid accountId, string displayName, string? color, CancellationToken ct = default)
@@ -209,6 +260,7 @@ internal sealed class CollectionManagementHooks : ICollectionManagementHooks
             list.IsMissingOnServer = true;
             await _store.Todos.CacheListAsync(list, ct);
             await manager.RemoveMissingListAsync(accountId, remoteUrl, allowDiscardPending: false, ct);
+            RemoveDeletedTodoPreferences(accountId, remoteUrl);
             _changed?.Invoke();
         }
         catch (CollectionOperationException ex)

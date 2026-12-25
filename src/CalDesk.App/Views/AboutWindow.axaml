@@ -13,22 +13,24 @@
                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <Grid Margin="24,20,24,20" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
 
-            <!-- icon + name + version + local-first badge -->
-            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,14">
-                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="6" VerticalAlignment="Center">
+            <!-- icon + name + version + local-first badge; the text column is width-constrained so a
+                 long git-derived version trims cleanly instead of being clipped by the window edge. -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,14">
+                <Border Grid.Column="0" Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="6" VerticalAlignment="Center">
                     <Image Source="/Assets/icon.png" Width="44" Height="44" />
                 </Border>
-                <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
-                    <StackPanel Orientation="Horizontal">
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="CalDesk" FontSize="{DynamicResource FontTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Border Theme="{StaticResource PillBadge}" Classes="accent" Margin="8,0,0,0">
+                        <Border Theme="{StaticResource PillBadge}" Classes="accent" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="本地优先" FontSize="{DynamicResource FontSmall}" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Name="VersionText" Text="版本 …" Foreground="{DynamicResource MutedForegroundBrush}"
-                               FontSize="{DynamicResource FontSmall}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                    <SelectableTextBlock Name="VersionText" Text="版本 …" Foreground="{DynamicResource MutedForegroundBrush}"
+                                         FontSize="{DynamicResource FontSmall}" Margin="0,3,0,0"
+                                         TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-            </StackPanel>
+            </Grid>
 
             <TextBlock Grid.Row="1" TextWrapping="Wrap" Margin="0,0,0,16" Foreground="{DynamicResource MutedForegroundBrush}"
                        LineHeight="21"

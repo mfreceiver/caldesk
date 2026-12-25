@@ -22,17 +22,16 @@ internal sealed partial class AgendaPane : UserControl
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _syncStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _footer = new() { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly StackPanel _filters = new() { IsVisible = false, Spacing = 4, Margin = new Thickness(2, 0, 2, 4) };
-    private readonly StackPanel _modeRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly StackPanel _filterRow = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
-    private readonly StackPanel _statsPanel = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _openStats = new() { Tag = "todo-stats" };
-    private readonly TextBlock _overdueStats = new() { Tag = "todo-stats", IsVisible = false };
+    private readonly StackPanel _filters = new() { IsVisible = false, Spacing = 5, Margin = new Thickness(2, 4, 2, 4) };
+    private readonly StackPanel _modeRow = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly StackPanel _filterRow = new() { Orientation = Orientation.Horizontal, Spacing = 3 };
     private readonly Button _open = new() { Content = "未完成" };
     private readonly Button _history = new() { Content = "已完成" };
-    private readonly Button _collapseAll = new() { Content = "折叠", IsVisible = false, Padding = new Thickness(6, 1), MinHeight = 0 };
+    private readonly Button _collapseAll = new() { Content = "折叠", IsVisible = false, Padding = new Thickness(8, 2), MinHeight = 22 };
     private static readonly (string Key, string Label)[] FilterChoices = [("all", "全部"), ("today", "今天"), ("overdue", "逾期"), ("nodate", "无日期")];
     private readonly Button[] _filterButtons = new Button[4];
+    private readonly Border[] _filterBadges = new Border[4];
+    private readonly TextBlock[] _filterCounts = new TextBlock[4];
     private string _filter = "all";
     private bool _showHistory;
     private readonly HashSet<string> _expanded = [];
@@ -66,36 +65,83 @@ internal sealed partial class AgendaPane : UserControl
         foreach (var filter in new[] { _open, _history })
         {
             filter.Classes.Add("nav");
+            filter.MinHeight = 22;
+            filter.Padding = new Thickness(10, 2);
+            filter.CornerRadius = new CornerRadius(6);
+            filter.HorizontalContentAlignment = HorizontalAlignment.Center;
+            filter.VerticalContentAlignment = VerticalAlignment.Center;
+            filter.Bind(FontSizeProperty, filter.GetResourceObservable("FontBody"));
             _modeRow.Children.Add(filter);
         }
         _open.Click += (_, _) => SwitchSidebar(false);
         _history.Click += (_, _) => SwitchSidebar(true);
-        _statsPanel.Children.Add(_openStats);
-        _statsPanel.Children.Add(_overdueStats);
-        _openStats.Bind(ForegroundProperty, _openStats.GetResourceObservable("MutedForegroundBrush"));
-        _openStats.Bind(FontSizeProperty, _openStats.GetResourceObservable("FontBody"));
-        _overdueStats.Bind(ForegroundProperty, _overdueStats.GetResourceObservable("DangerBrush"));
-        _overdueStats.Bind(FontSizeProperty, _overdueStats.GetResourceObservable("FontBody"));
+        var modeSegment = new Border
+        {
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _modeRow
+        };
+        modeSegment.Bind(Border.BackgroundProperty, modeSegment.GetResourceObservable("SubtleSurfaceBrush"));
+        modeSegment.Bind(Border.BorderBrushProperty, modeSegment.GetResourceObservable("BorderBrush"));
         _collapseAll.Bind(ThemeProperty, _collapseAll.GetResourceObservable("GhostButton"));
+        _collapseAll.Bind(FontSizeProperty, _collapseAll.GetResourceObservable("FontBody"));
         _collapseAll.Click += (_, _) => ToggleAllGroups();
         ToolTip.SetTip(_collapseAll, "折叠全部分组");
-        var statsRow = new DockPanel { LastChildFill = true, Margin = new Thickness(3, 2, 2, 0) };
+        var headerRow = new DockPanel { LastChildFill = true, Margin = new Thickness(2, 0, 2, 0) };
         DockPanel.SetDock(_collapseAll, Dock.Right);
-        statsRow.Children.Add(_collapseAll);
-        statsRow.Children.Add(_statsPanel);
-        _filters.Children.Add(_modeRow);
-        _filters.Children.Add(statsRow);
+        headerRow.Children.Add(_collapseAll);
+        headerRow.Children.Add(modeSegment);
+        _filters.Children.Add(headerRow);
         for (var i = 0; i < FilterChoices.Length; i++)
         {
             var choice = FilterChoices[i];
-            var button = new Button { Content = choice.Label, Padding = new Thickness(7, 2), MinHeight = 0, FontSize = 12 };
+            var button = new Button
+            {
+                Content = choice.Label,
+                Padding = new Thickness(6, 1, 21, 1),
+                MinHeight = 22,
+                MinWidth = 0,
+                CornerRadius = new CornerRadius(11),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            button.Bind(FontSizeProperty, button.GetResourceObservable("FontBody"));
             button.Classes.Add("nav");
             ToolTip.SetTip(button, choice.Label);
             button.Click += (_, _) => SetFilter(choice.Key);
+            var count = new TextBlock
+            {
+                Text = "0",
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                FontWeight = FontWeight.SemiBold
+            };
+            count.Bind(FontSizeProperty, count.GetResourceObservable("FontBody"));
+            var badge = new Border
+            {
+                Child = count,
+                MinWidth = 15,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(4, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 3, 0),
+                IsHitTestVisible = false
+            };
+            var cell = new Grid();
+            cell.Children.Add(button);
+            cell.Children.Add(badge);
             _filterButtons[i] = button;
-            _filterRow.Children.Add(button);
+            _filterBadges[i] = badge;
+            _filterCounts[i] = count;
+            _filterRow.Children.Add(cell);
         }
         _filters.Children.Add(_filterRow);
+        _scroll.Bind(ThemeProperty, _scroll.GetResourceObservable("SlimScrollViewer"));
         this.Bind(FontSizeProperty, this.GetResourceObservable("FontBase"));
         var content = new DockPanel { Margin = new Thickness(10, 6) };
         _status.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) _status.IsVisible = !string.IsNullOrEmpty(_status.Text); };
@@ -221,10 +267,7 @@ internal sealed partial class AgendaPane : UserControl
 
     private void UpdateFilterControls(WorkspaceTask[] current, DateOnly today)
     {
-        _openStats.Text = _showHistory ? $"已完成 {current.Length}" : $"未完成 {current.Length}";
         var overdue = current.Count(t => !History(t.Row) && t.Day is { } day && day < today);
-        _overdueStats.Text = $"逾期 {overdue}";
-        _overdueStats.IsVisible = !_showHistory && overdue > 0;
         for (var i = 0; i < FilterChoices.Length; i++)
         {
             var (key, label) = FilterChoices[i];
@@ -236,7 +279,17 @@ internal sealed partial class AgendaPane : UserControl
                 _ => current.Length
             };
             var button = _filterButtons[i];
-            button.Classes.Set("active", _filter == key);
+            var badge = _filterBadges[i];
+            var countText = _filterCounts[i];
+            var active = _filter == key;
+            var danger = key == "overdue" && count > 0;
+            button.Classes.Set("active", active);
+            countText.Text = count.ToString(CultureInfo.InvariantCulture);
+            countText.FontWeight = danger || active ? FontWeight.SemiBold : FontWeight.Normal;
+            badge.Bind(Border.BackgroundProperty, badge.GetResourceObservable(
+                danger ? "DangerSoftBrush" : active ? "AccentBrush" : "HeaderBrush"));
+            countText.Bind(ForegroundProperty, countText.GetResourceObservable(
+                danger ? "DangerBrush" : active ? "OnAccentBrush" : "MutedForegroundBrush"));
             ToolTip.SetTip(button, $"{label}（{count}）");
             AutomationProperties.SetName(button, $"{label}筛选，{count} 项");
         }
@@ -377,18 +430,27 @@ internal sealed partial class AgendaPane : UserControl
                     DockPanel.SetDock(time, Dock.Right); line.Children.Add(time);
                     if (item.SyncBadge is { } status)
                     {
-                        var badge = new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
-                        badge.Bind(FontSizeProperty, badge.GetResourceObservable("FontBody"));
-                        badge.Bind(ForegroundProperty, badge.GetResourceObservable(item.SyncStatus == SyncStatus.Conflict ? "DangerBrush" : "WarningBrush"));
+                        var conflict = item.SyncStatus == SyncStatus.Conflict;
+                        var badgeText = new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center };
+                        badgeText.Bind(FontSizeProperty, badgeText.GetResourceObservable("FontBody"));
+                        badgeText.Bind(ForegroundProperty, badgeText.GetResourceObservable(conflict ? "DangerBrush" : "WarningBrush"));
+                        var badge = new Border
+                        {
+                            Child = badgeText,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(5, 0, 0, 0),
+                            Padding = new Thickness(5, 1),
+                            CornerRadius = new CornerRadius(8),
+                            IsHitTestVisible = false
+                        };
+                        badge.Bind(Border.BackgroundProperty, badge.GetResourceObservable(conflict ? "DangerSoftBrush" : "WarningSoftBrush"));
                         DockPanel.SetDock(badge, Dock.Right);
                         line.Children.Add(badge);
                     }
                     var summary = new TextBlock { Text = item.Summary.ReplaceLineEndings(" "), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+                    summary.Bind(ForegroundProperty, summary.GetResourceObservable("ForegroundBrush"));
                     if (item.IsOngoing && !item.IsAllDay)
-                    {
                         summary.FontWeight = FontWeight.SemiBold;
-                        summary.Bind(ForegroundProperty, summary.GetResourceObservable("DangerBrush"));
-                    }
                     line.Children.Add(summary);
                     var button = new Button { Content = line, Height = RowHeight, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
                     button.Bind(ThemeProperty, button.GetResourceObservable("RowButton"));
@@ -534,12 +596,43 @@ internal sealed partial class AgendaPane : UserControl
             var status = row.Conflict != null ? "冲突" : row.IsPending ? "待上传" :
                 sidebar && _showHistory ? row.Completed ? "已完成" : row.ReadOnlyReason :
                 editor.Steps?.Count > 0 ? $"{editor.Steps.Count - editor.Remaining}/{editor.Steps.Count}" : null;
-            var hint = string.Join("  ", new[] { status, date }.Where(x => x != null));
-            if (hint.Length > 0)
+            var statusDanger = row.Conflict != null;
+            var statusPill = status is "待上传" or "冲突";
+            if (status != null)
             {
-                var badge = new TextBlock { Text = hint, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+                if (statusPill)
+                {
+                    var pillText = new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center };
+                    pillText.Bind(FontSizeProperty, pillText.GetResourceObservable("FontBody"));
+                    pillText.Bind(ForegroundProperty, pillText.GetResourceObservable(statusDanger ? "DangerBrush" : "WarningBrush"));
+                    var pill = new Border
+                    {
+                        Child = pillText,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(5, 0, 0, 0),
+                        Padding = new Thickness(5, 1),
+                        CornerRadius = new CornerRadius(8),
+                        IsHitTestVisible = false
+                    };
+                    pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable(statusDanger ? "DangerSoftBrush" : "WarningSoftBrush"));
+                    DockPanel.SetDock(pill, Dock.Right);
+                    header.Children.Insert(1, pill);
+                }
+                else
+                {
+                    var badge = new TextBlock { Text = status, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
+                    badge.Bind(FontSizeProperty, badge.GetResourceObservable("FontBody"));
+                    badge.Bind(ForegroundProperty, badge.GetResourceObservable("MutedForegroundBrush"));
+                    DockPanel.SetDock(badge, Dock.Right);
+                    header.Children.Insert(1, badge);
+                }
+            }
+            if (date != null)
+            {
+                var badge = new TextBlock { Text = date, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) };
                 badge.Bind(FontSizeProperty, badge.GetResourceObservable("FontBody"));
-                badge.Bind(ForegroundProperty, badge.GetResourceObservable(row.Conflict != null || overdue ? "DangerBrush" : "MutedForegroundBrush"));
+                badge.Bind(ForegroundProperty, badge.GetResourceObservable(overdue ? "DangerBrush" : "MutedForegroundBrush"));
+                if (overdue) badge.FontWeight = FontWeight.SemiBold;
                 DockPanel.SetDock(badge, Dock.Right);
                 header.Children.Insert(1, badge);
             }

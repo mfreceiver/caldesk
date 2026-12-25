@@ -98,12 +98,43 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontSize" Value="{DynamicResource FontHeader}" />
             <Setter Property="Padding" Value="14,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <ContentPresenter Grid.Column="0" VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            <Path Name="ExpandChevron" Grid.Column="1" Width="12" Height="12"
+                                  Margin="10,0,2,0" VerticalAlignment="Center"
+                                  Data="M 2.5,1.5 L 7,6 L 2.5,10.5"
+                                  Stroke="{DynamicResource MutedForegroundBrush}" StrokeThickness="1.8"
+                                  StrokeLineCap="Round" StrokeJoin="Round"
+                                  RenderTransform="rotate(0deg)" RenderTransformOrigin="0.5,0.5">
+                                <Path.Transitions>
+                                    <Transitions>
+                                        <TransformOperationsTransition Property="RenderTransform"
+                                                                       Duration="0:0:0.15" Easing="CubicEaseOut" />
+                                    </Transitions>
+                                </Path.Transitions>
+                            </Path>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
         </Style>
         <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader:pointerover">
             <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
         </Style>
         <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader:pressed">
             <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+        </Style>
+        <Style Selector="Expander.settingsCard /template/ ToggleButton#ExpanderHeader:checked /template/ Path#ExpandChevron">
+            <Setter Property="RenderTransform" Value="rotate(90deg)" />
+            <Setter Property="Stroke" Value="{DynamicResource AccentTextBrush}" />
         </Style>
 
         <Style Selector="Border.card">
@@ -200,9 +231,10 @@
                              IsIndeterminate="{Binding UpdateIndeterminate}" IsVisible="{Binding CheckUpdateCommand.IsRunning}" />
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="{Binding ShortVersionLabel}" VerticalAlignment="Center" MaxWidth="175"
+                        <TextBlock Text="{Binding FooterVersionLabel}" VerticalAlignment="Center" MaxWidth="150"
                                    TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MutedForegroundBrush}"
-                                   FontSize="{DynamicResource FontBody}" ToolTip.Tip="{Binding VersionLabel}" />
+                                   FontSize="{DynamicResource FontBody}" AutomationProperties.Name="版本号"
+                                   ToolTip.Tip="{Binding VersionLabel}" />
                         <Button Content="检查更新" Theme="{StaticResource CardGhostButton}" Foreground="{DynamicResource AccentTextBrush}" Command="{Binding CheckUpdateCommand}"
                                 IsVisible="{Binding !CheckUpdateCommand.IsRunning}" ToolTip.Tip="检查 GitHub 上的最新正式版" />
                         <Button Content="取消更新" Theme="{StaticResource CardButton}" Command="{Binding CheckUpdateCancelCommand}"
@@ -403,15 +435,15 @@
                                                             <CheckBox Content="{Binding DisplayName}" Theme="{StaticResource CardCheckBox}"
                                                                       IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
                                                                       FontSize="{DynamicResource FontBase}" />
-                                                            <Border Classes="badge" IsVisible="{Binding IsDefault}" ToolTip.Tip="默认日历">
-                                                                <TextBlock Text="默认" />
+                                                            <Border Theme="{StaticResource PillBadge}" Classes="accent" IsVisible="{Binding IsDefault}" ToolTip.Tip="默认日历">
+                                                                <TextBlock Text="默认" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
-                                                            <Border Classes="badge muted" IsVisible="{Binding IsReadOnly}" ToolTip.Tip="服务器标记为只读，仅可切换显示与配色">
-                                                                <TextBlock Text="只读" />
+                                                            <Border Theme="{StaticResource PillBadge}" IsVisible="{Binding IsReadOnly}" ToolTip.Tip="服务器标记为只读，仅可切换显示与配色">
+                                                                <TextBlock Text="只读" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
-                                                            <Border Classes="badge warning" IsVisible="{Binding IsMissingOnServer}"
+                                                            <Border Theme="{StaticResource PillBadge}" Classes="warning" IsVisible="{Binding IsMissingOnServer}"
                                                                     ToolTip.Tip="服务器上已不存在，保存后可从本机移除">
-                                                                <TextBlock Text="缺失" />
+                                                                <TextBlock Text="缺失" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -463,9 +495,9 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
-                                                        <Border Grid.Column="3" Classes="badge muted" IsVisible="{Binding HasColorChange}"
+                                                        <Border Grid.Column="3" Theme="{StaticResource PillBadge}" IsVisible="{Binding HasColorChange}"
                                                                 ToolTip.Tip="保存后将写入本机日历配色">
-                                                            <TextBlock Text="配色待保存" />
+                                                            <TextBlock Text="配色待保存" FontSize="{DynamicResource FontBody}" />
                                                         </Border>
                                                     </Grid>
 
@@ -487,6 +519,14 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <Border Theme="{StaticResource SurfaceCard}" Padding="12,10"
+                                    IsVisible="{Binding HasCalendarEmptyState}"
+                                    AutomationProperties.Name="日历空态提示">
+                                <TextBlock Text="{Binding CalendarEmptyStateText}" HorizontalAlignment="Center"
+                                           TextAlignment="Center" TextWrapping="Wrap"
+                                           FontSize="{DynamicResource FontBody}"
+                                           Foreground="{DynamicResource MutedForegroundBrush}" />
+                            </Border>
                         </StackPanel>
 
                         <Border Height="1" Background="{DynamicResource BorderBrush}" />
@@ -532,15 +572,15 @@
                                                             <CheckBox Content="{Binding Name}" Theme="{StaticResource CardCheckBox}"
                                                                       IsChecked="{Binding IsVisible}" VerticalAlignment="Center"
                                                                       FontSize="{DynamicResource FontBase}" />
-                                                            <Border Classes="badge" IsVisible="{Binding IsDefault}" ToolTip.Tip="默认待办清单">
-                                                                <TextBlock Text="默认" />
+                                                            <Border Theme="{StaticResource PillBadge}" Classes="accent" IsVisible="{Binding IsDefault}" ToolTip.Tip="默认待办清单">
+                                                                <TextBlock Text="默认" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
-                                                            <Border Classes="badge muted" IsVisible="{Binding IsReadOnly}" ToolTip.Tip="只读清单">
-                                                                <TextBlock Text="只读" />
+                                                            <Border Theme="{StaticResource PillBadge}" IsVisible="{Binding IsReadOnly}" ToolTip.Tip="只读清单">
+                                                                <TextBlock Text="只读" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
-                                                            <Border Classes="badge warning" IsVisible="{Binding IsMissingOnServer}"
+                                                            <Border Theme="{StaticResource PillBadge}" Classes="warning" IsVisible="{Binding IsMissingOnServer}"
                                                                     ToolTip.Tip="服务器上已不存在，可从本机移除偏好与缓存">
-                                                                <TextBlock Text="缺失" />
+                                                                <TextBlock Text="缺失" FontSize="{DynamicResource FontBody}" />
                                                             </Border>
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -571,7 +611,7 @@
                                                         </StackPanel>
                                                     </Grid>
 
-                                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                                                         <TextBlock Grid.Column="0" Text="{Binding Url}" MaxWidth="230"
                                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                    FontSize="{DynamicResource FontBody}"
@@ -586,7 +626,7 @@
                                                             </ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="x:String">
-                                                                    <Button Classes.todo-swatch="True" Width="18" Height="18" Margin="2,0" Cursor="Hand"
+                                                                    <Button Classes.todo-swatch="True" Width="20" Height="20" Margin="2,0" Cursor="Hand"
                                                                             Theme="{StaticResource SwatchButton}" ToolTip.Tip="{Binding}" Click="OnPickColor"
                                                                             AutomationProperties.Name="{Binding StringFormat='设置待办清单颜色 {0}'}"
                                                                             Classes.selected="{Binding Tag, RelativeSource={RelativeSource Self}}">
@@ -600,9 +640,9 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
-                                                        <Border Grid.Column="3" Classes="badge muted" IsVisible="{Binding HasColorChange}"
+                                                        <Border Grid.Column="3" Theme="{StaticResource PillBadge}" IsVisible="{Binding HasColorChange}"
                                                                 ToolTip.Tip="保存时写入本地偏好并尝试同步到服务器">
-                                                            <TextBlock Text="配色已自定义" />
+                                                            <TextBlock Text="配色已自定义" FontSize="{DynamicResource FontBody}" />
                                                         </Border>
                                                     </Grid>
 
@@ -624,6 +664,14 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <Border Theme="{StaticResource SurfaceCard}" Padding="12,10"
+                                    IsVisible="{Binding HasTodoEmptyState}"
+                                    AutomationProperties.Name="待办清单空态提示">
+                                <TextBlock Text="{Binding TodoEmptyStateText}" HorizontalAlignment="Center"
+                                           TextAlignment="Center" TextWrapping="Wrap"
+                                           FontSize="{DynamicResource FontBody}"
+                                           Foreground="{DynamicResource MutedForegroundBrush}" />
+                            </Border>
                         </StackPanel>
                     </StackPanel>
                 </Expander>
