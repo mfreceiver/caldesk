@@ -11,6 +11,10 @@ public static class CalendarDiscovery
         var byUrl = discovered.GroupBy(calendar => CalendarUrlKey(calendar.RemoteUrl), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         var own = stored.Where(calendar => calendar.AccountId == accountId).ToList();
+        // An empty discovery payload is not proof that every calendar disappeared (servers may return
+        // an incomplete listing); never mass-mark live calendars as missing from it.
+        if (byUrl.Count == 0 && own.Any(calendar => !calendar.IsMissingOnServer))
+            return own;
 
         // Every calendar still served at its stored address claims that address first. Only what is
         // left over may be adopted by a calendar whose address no longer resolves, so that a missing

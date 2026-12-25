@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -46,6 +47,7 @@ public sealed class TodoEditorWindow : Window
     private string? _previewNotes;
     private string? _originalDueText;
     private bool _dirty;
+    private bool _allowClose;
 
     /// <summary>Set when the user chooses "转为日程". The task is not modified; the caller opens a
     /// fresh event form prefilled from this snapshot, leaving the original task for the user to keep
@@ -213,7 +215,7 @@ public sealed class TodoEditorWindow : Window
         discardGrid.Children.Add(keepEditing);
         var discard = new Button { Content = "放弃更改", Padding = new Thickness(10, 4) };
         StyleControl(discard, "CardPrimaryButton");
-        discard.Click += (_, _) => { _dirty = false; Close(false); };
+        discard.Click += (_, _) => { _allowClose = true; _dirty = false; Close(false); };
         Grid.SetColumn(discard, 2);
         discardGrid.Children.Add(discard);
         _discardBar.Child = discardGrid;
@@ -240,6 +242,12 @@ public sealed class TodoEditorWindow : Window
         Refresh();
         if (!string.IsNullOrWhiteSpace(initialError)) ShowMessage(initialError, true);
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        Closing += (_, e) =>
+        {
+            if (!_dirty || _allowClose) return;
+            e.Cancel = true;
+            _discardBar.IsVisible = true;
+        };
         Opened += (_, _) =>
         {
             if (draft.CanEdit && string.IsNullOrWhiteSpace(initialError))
@@ -529,7 +537,7 @@ public sealed class TodoEditorWindow : Window
         if (done)
         {
             if (AdornerLayer.GetAdorner(text) is not StrikethroughAdorner)
-                AdornerLayer.SetAdorner(text, new StrikethroughAdorner());
+                AdornerLayer.SetAdorner(text, new StrikethroughAdorner(text));
         }
         else if (AdornerLayer.GetAdorner(text) is StrikethroughAdorner)
         {
@@ -541,6 +549,8 @@ public sealed class TodoEditorWindow : Window
     /// the completed-step strike line over the text without changing the row's editing controls.</summary>
     private sealed class StrikethroughAdorner : Control
     {
+        private readonly TextBox _target;
+
         public static readonly StyledProperty<IBrush?> StrokeProperty =
             AvaloniaProperty.Register<StrikethroughAdorner, IBrush?>(nameof(Stroke));
 
@@ -550,11 +560,30 @@ public sealed class TodoEditorWindow : Window
             set => SetValue(StrokeProperty, value);
         }
 
-        public StrikethroughAdorner()
+        public StrikethroughAdorner(TextBox target)
         {
+            _target = target;
             IsHitTestVisible = false;
             Focusable = false;
             this.Bind(StrokeProperty, this.GetResourceObservable("MutedForegroundBrush"));
+            target.PropertyChanged += OnTargetPropertyChanged;
+            target.TextChanged += OnTargetTextChanged;
+        }
+
+        private void OnTargetTextChanged(object? sender, TextChangedEventArgs e) => InvalidateVisual();
+
+        private void OnTargetPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property == TextBox.TextProperty
+                || e.Property == TextBox.FontFamilyProperty
+                || e.Property == TextBox.FontSizeProperty
+                || e.Property == TextBox.FontStyleProperty
+                || e.Property == TextBox.FontWeightProperty
+                || e.Property == TextBox.FontStretchProperty
+                || e.Property == TextBox.PaddingProperty)
+            {
+                InvalidateVisual();
+            }
         }
 
         protected override Size MeasureOverride(Size availableSize) =>
@@ -563,12 +592,24 @@ public sealed class TodoEditorWindow : Window
 
         public override void Render(DrawingContext context)
         {
-            var width = Bounds.Width;
             var height = Bounds.Height;
-            if (width <= 14 || height <= 0) return;
+            if (height <= 0) return;
+            var text = _target.Text;
+            if (string.IsNullOrEmpty(text)) return;
+            var formatted = new FormattedText(
+                text,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface(_target.FontFamily, _target.FontStyle, _target.FontWeight, _target.FontStretch),
+                _target.FontSize,
+                Brushes.Black);
+            var startX = Math.Max(0, _target.Padding.Left);
+            var width = Math.Max(0, Bounds.Width);
+            var endX = Math.Min(startX + formatted.Width, width);
+            if (endX <= startX) return;
             var pen = new Pen(Stroke ?? Brushes.Gray, 1.2);
             var y = Math.Round(height / 2) + 0.5;
-            context.DrawLine(pen, new Point(7, y), new Point(width - 7, y));
+            context.DrawLine(pen, new Point(startX, y), new Point(endX, y));
         }
     }
 
@@ -601,6 +642,7 @@ public sealed class TodoEditorWindow : Window
         _draft.ChangeDue = _changeDue.IsChecked == true;
         _draft.Due = _due.SelectedDate is { } d ? DateOnly.FromDateTime(d) : null;
         _dirty = false;
+        _allowClose = true;
         Close(true);
         await Task.CompletedTask;
     }
@@ -612,6 +654,7 @@ public sealed class TodoEditorWindow : Window
             _discardBar.IsVisible = true;
             return;
         }
+        _allowClose = true;
         Close(false);
         await Task.CompletedTask;
     }
@@ -619,14 +662,24 @@ public sealed class TodoEditorWindow : Window
     private void ConvertToEvent()
     {
         if (_convert.IsVisible == false) return;
-        // Snapshot the current UI state without writing to the original task.
+        // Snapshot the current UI state without writing pending new steps into the original task.
+        CommitRows();
         var due = _changeDue.IsChecked == true
             ? (_due.SelectedDate is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null)
             : ParseOriginalDue();
         var notes = _draft.Steps == null
             ? (_notes.Text ?? "")
             : string.Join("\n", (_draft.Steps ?? []).Select(s => (s.Completed ? "[x] " : "[ ] ") + s.Text));
+        var pending = (_newSteps.Text ?? "")
+            .ReplaceLineEndings("\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (pending.Length > 0)
+        {
+            var pendingNotes = string.Join("\n", pending);
+            notes = string.IsNullOrWhiteSpace(notes) ? pendingNotes : notes.TrimEnd('\r', '\n') + "\n" + pendingNotes;
+        }
         EventDraft = new TodoEventDraft(_title.Text ?? "", notes, due);
+        _allowClose = true;
         Close(false);
     }
 

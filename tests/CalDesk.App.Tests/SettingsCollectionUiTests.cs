@@ -376,6 +376,8 @@ public sealed class SettingsCollectionUiTests
     private sealed class RecordingHooks : ICollectionManagementHooks
     {
         public List<string> Calls { get; } = [];
+        public List<Guid> CalendarColorIds { get; } = [];
+        public HashSet<Guid> FailCalendarColorIds { get; } = [];
 
         public Task<CalendarInfo> CreateCalendarAsync(Guid accountId, string displayName, string? color, CancellationToken ct = default)
         {
@@ -399,6 +401,9 @@ public sealed class SettingsCollectionUiTests
         public Task SetCalendarColorAsync(Guid calendarId, string? color, CancellationToken ct = default)
         {
             Calls.Add($"color-cal:{color}");
+            CalendarColorIds.Add(calendarId);
+            if (FailCalendarColorIds.Contains(calendarId))
+                throw new InvalidOperationException("模拟日历配色推送失败");
             return Task.CompletedTask;
         }
 
@@ -742,6 +747,295 @@ public sealed class SettingsCollectionUiTests
             Assert.Equal("#445566", Assert.Single(persisted.ListColors!).Value);
             Assert.Equal([homeUrl], persisted.ListOrder);
             Assert.Equal(["legacy-removed"], persisted.RemovedLists);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Save_StagedMissingRemoval_KeepsCalendarRestoredOnlineWithEventsAndQueue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var vm = NewViewModel(fixture, directory, (_, _) => true);
+            await vm.InitializeAsync();
+            var missingRow = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            vm.RemoveCalendarCommand.Execute(missingRow);
+            Assert.DoesNotContain(missingRow, vm.CalendarRows);
+
+            // While settings is open, a new local change is queued and the calendar reappears online.
+            var pendingEvent = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = fixture.Missing.Id,
+                Uid = "restored-pending",
+                Summary = "恢复后保留",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await fixture.Harness.Store.Events.UpsertAsync(pendingEvent, ct);
+            await fixture.Harness.Store.SyncOperations.EnqueueAsync(
+                new SyncOperation { EventId = pendingEvent.Id, Kind = SyncOperationKind.Create }, ct);
+            var storedMissing = (await fixture.Harness.Store.Calendars.GetAllAsync(ct)).Single(c => c.Id == fixture.Missing.Id);
+            storedMissing.IsMissingOnServer = false;
+            await fixture.Harness.Store.Calendars.UpsertAsync(storedMissing, ct);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("日历『已丢失的日历』已在服务器上恢复，未移除", vm.StatusText);
+            var restoredRow = Assert.Single(vm.CalendarRows, r => r.Id == fixture.Missing.Id);
+            Assert.False(restoredRow.IsMissingOnServer);
+            Assert.Contains(await fixture.Harness.Store.Calendars.GetAllAsync(ct), c => c.Id == fixture.Missing.Id);
+            Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(pendingEvent.Id, ct));
+            Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(pendingEvent.Id, ct));
+            Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task Save_StagedMissingRemovalWithPendingChanges_ReconfirmsWithLiveCounts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var pendingAnswer = false;
+            var prompts = new List<(string Message, string Title)>();
+            var vm = NewViewModel(fixture, directory, (message, title) =>
+            {
+                prompts.Add((message, title));
+                return title == "确认移除日历" ? pendingAnswer : true;
+            });
+            await vm.InitializeAsync();
+            var missingRow = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            vm.RemoveCalendarCommand.Execute(missingRow);
+
+            var pendingEvent = new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = fixture.Missing.Id,
+                Uid = "pending-after-stage",
+                Summary = "暂存移除后新增",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            await fixture.Harness.Store.Events.UpsertAsync(pendingEvent, ct);
+            await fixture.Harness.Store.SyncOperations.EnqueueAsync(
+                new SyncOperation { EventId = pendingEvent.Id, Kind = SyncOperationKind.Create }, ct);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            var declined = Assert.Single(prompts, p => p.Title == "确认移除日历");
+            Assert.Contains("1 条未上传改动", declined.Message);
+            Assert.Contains("0 条冲突", declined.Message);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains("已跳过移除并保留该日历", vm.StatusText);
+            Assert.Contains(vm.CalendarRows, r => r.Id == fixture.Missing.Id);
+            Assert.Contains(await fixture.Harness.Store.Calendars.GetAllAsync(ct), c => c.Id == fixture.Missing.Id);
+            Assert.NotNull(await fixture.Harness.Store.Events.GetAsync(pendingEvent.Id, ct));
+            Assert.NotNull(await fixture.Harness.Store.SyncOperations.GetForEventAsync(pendingEvent.Id, ct));
+
+            pendingAnswer = true;
+            var beforeApprove = prompts.Count;
+            vm.RemoveCalendarCommand.Execute(vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id));
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            var approved = Assert.Single(prompts.Skip(beforeApprove), p => p.Title == "确认移除日历");
+            Assert.Contains("1 条未上传改动", approved.Message);
+            Assert.Contains("0 条冲突", approved.Message);
+            Assert.DoesNotContain(await fixture.Harness.Store.Calendars.GetAllAsync(ct), c => c.Id == fixture.Missing.Id);
+            Assert.Null(await fixture.Harness.Store.Events.GetAsync(pendingEvent.Id, ct));
+            Assert.Null(await fixture.Harness.Store.SyncOperations.GetForEventAsync(pendingEvent.Id, ct));
+            Assert.DoesNotContain(vm.CalendarRows, r => r.Id == fixture.Missing.Id);
+            Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task RefreshCollections_PreservesUnsavedDraftsAndKeepsDirty()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+
+            var originalUser = vm.Username;
+            vm.Username = originalUser + "-draft";
+            vm.SyncIntervalText = "9";
+            vm.DefaultDurationText = "45";
+            vm.DefaultReminderText = "30";
+            var personal = vm.CalendarRows.Single(x => x.Id == fixture.Personal.Id);
+            var calendarColor = CalendarPalette.Presets[2];
+            personal.Color = calendarColor;
+            vm.SelectedCalendar = vm.Calendars.Single(c => c.Id == fixture.Personal.Id);
+            var home = vm.TodoListRows.Single(x => x.Name == "家庭清单");
+            home.IsVisible = false;
+            var work = vm.TodoListRows.Single(x => x.Name == "工作任务");
+            vm.DefaultTodoList = work;
+            vm.MoveTodoListUpCommand.Execute(work);
+            var hidden = vm.CalendarRows.Single(x => x.Id == fixture.Hidden.Id);
+            vm.RemoveCalendarCommand.Execute(hidden);
+            Assert.True(vm.IsDirty);
+            var orderBefore = vm.TodoListRows.Select(x => x.Url).ToList();
+
+            await vm.RefreshCollectionsCommand.ExecuteAsync(null);
+
+            Assert.Contains("refresh", hooks.Calls);
+            Assert.Equal(SettingsStatusKind.Success, vm.StatusKind);
+            Assert.True(vm.IsDirty);
+            Assert.True(vm.HasUnsavedChanges);
+            Assert.Equal(originalUser + "-draft", vm.Username);
+            Assert.Equal("9", vm.SyncIntervalText);
+            Assert.Equal("45", vm.DefaultDurationText);
+            Assert.Equal("30", vm.DefaultReminderText);
+            var personalAfter = vm.CalendarRows.Single(x => x.Id == fixture.Personal.Id);
+            Assert.Equal(calendarColor, personalAfter.Color);
+            Assert.Equal(fixture.Personal.Id, vm.SelectedCalendar?.Id);
+            var homeAfter = vm.TodoListRows.Single(x => x.Name == "家庭清单");
+            Assert.False(homeAfter.IsVisible);
+            Assert.Equal(work.Url, vm.DefaultTodoList?.Url);
+            Assert.Equal(orderBefore, vm.TodoListRows.Select(x => x.Url).ToList());
+            Assert.DoesNotContain(vm.CalendarRows, x => x.Id == fixture.Hidden.Id);
+            Assert.DoesNotContain(vm.FilteredCalendarRows, x => x.Id == fixture.Hidden.Id);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task TodoColourSave_IsLocalOnlyAndNeverSendsRemoteColor()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var work = vm.TodoListRows.Single(x => x.Name == "工作任务");
+            work.Color = CalendarPalette.Presets[0];
+            Assert.True(vm.IsDirty);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            Assert.DoesNotContain(hooks.Calls, call => call.StartsWith("color-todo:", StringComparison.Ordinal));
+            var prefs = TodoPreferenceService.ForAccount(new SettingsService(directory).Load(), fixture.Harness.Account.Id);
+            Assert.Equal(CalendarPalette.Presets[0], prefs.ListColors![work.Url!]);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task CalendarColourSync_SkipsMissingContinuesAfterFailureAndAllowsRetry()
+    {
+        using var fixture = new CalendarViewFixture();
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var online = vm.CalendarRows.Where(r => r.CanEditRemote).Take(2).ToList();
+            Assert.Equal(2, online.Count);
+            var missing = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            online[0].Color = CalendarPalette.Presets[0];
+            online[1].Color = CalendarPalette.Presets[1];
+            missing.Color = CalendarPalette.Presets[2];
+            hooks.FailCalendarColorIds.Add(online[0].Id);
+            var closed = false;
+            vm.RequestClose += () => closed = true;
+
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            Assert.False(closed);
+            Assert.True(vm.IsDirty);
+            Assert.Equal([online[0].Id, online[1].Id], hooks.CalendarColorIds);
+            Assert.DoesNotContain(missing.Id, hooks.CalendarColorIds);
+            Assert.True(online[0].HasColorChange);
+            Assert.False(online[1].HasColorChange);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Contains(online[0].DisplayName, vm.StatusText);
+            Assert.Contains("同步远端集合颜色失败", vm.StatusText);
+
+            hooks.FailCalendarColorIds.Clear();
+            var beforeRetry = hooks.CalendarColorIds.Count;
+            await vm.SaveCommand.ExecuteAsync(null);
+            Assert.True(closed);
+            Assert.Equal([online[0].Id], hooks.CalendarColorIds.Skip(beforeRetry));
+            Assert.False(online[0].HasColorChange);
+            Assert.False(vm.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task RemoteActions_AreBlockedForReadOnlyAndMissingRows()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+
+            var readOnlyCalendar = vm.CalendarRows.Single(x => x.Id == fixture.ReadOnly.Id);
+            Assert.False(readOnlyCalendar.CanEditRemote);
+            vm.BeginRenameCalendarCommand.Execute(readOnlyCalendar);
+            Assert.False(readOnlyCalendar.IsEditing);
+            await vm.DeleteCalendarCommand.ExecuteAsync(readOnlyCalendar);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Empty(hooks.Calls);
+
+            var missingCalendar = vm.CalendarRows.Single(x => x.Id == fixture.Missing.Id);
+            Assert.False(missingCalendar.CanEditRemote);
+            vm.BeginRenameCalendarCommand.Execute(missingCalendar);
+            Assert.False(missingCalendar.IsEditing);
+            await vm.DeleteCalendarCommand.ExecuteAsync(missingCalendar);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Empty(hooks.Calls);
+
+            var readOnlyTodo = vm.TodoListRows.Single(x => x.Name == "家庭清单");
+            Assert.True(readOnlyTodo.IsReadOnly);
+            Assert.False(readOnlyTodo.CanEditRemote);
+            vm.BeginRenameTodoListCommand.Execute(readOnlyTodo);
+            Assert.False(readOnlyTodo.IsEditing);
+            await vm.DeleteTodoListCommand.ExecuteAsync(readOnlyTodo);
+            Assert.Equal(SettingsStatusKind.Warning, vm.StatusKind);
+            Assert.Empty(hooks.Calls);
         }
         finally
         {

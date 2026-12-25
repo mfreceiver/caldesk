@@ -50,11 +50,14 @@ internal sealed partial class CalendarPane : UserControl
         }
         _invalidate = false;
         var previous = _renderedState;
-        var preserveTimelineOffset = state.Mode is WorkspaceMode.Week or WorkspaceMode.Day &&
-                                     previous?.Mode == state.Mode &&
-                                     Content is ScrollViewer oldScroll
-            ? oldScroll.Offset.Y
-            : (double?)null;
+        var sameTimelineRange = state.Mode is WorkspaceMode.Week or WorkspaceMode.Day &&
+                                previous is not null &&
+                                previous.Mode == state.Mode &&
+                                previous.Start == state.Start &&
+                                previous.End == state.End;
+        var preserveTimelineOffset = sameTimelineRange && Content is ScrollViewer oldScroll
+            ? (Vector?)oldScroll.Offset
+            : null;
         _renderedState = state;
         _renderedData = data;
         _renderedActions = actions;
@@ -418,12 +421,21 @@ internal sealed partial class CalendarPane : UserControl
         return Math.Clamp(target, 0, max);
     }
 
+    internal static Vector ClampTimelineOffset(Vector offset, Size extent, Size viewport)
+    {
+        var maxX = Math.Max(0, extent.Width - viewport.Width);
+        var maxY = Math.Max(0, extent.Height - viewport.Height);
+        var x = double.IsFinite(offset.X) ? Math.Clamp(offset.X, 0, maxX) : 0;
+        var y = double.IsFinite(offset.Y) ? Math.Clamp(offset.Y, 0, maxY) : 0;
+        return new Vector(x, y);
+    }
+
     private ScrollViewer Timeline(
         WorkspaceState state,
         WorkspaceData data,
         WorkspaceActions actions,
         DateOnly today,
-        double? preservedOffset)
+        Vector? preservedOffset)
     {
         double? earliestTimedTop = null;
         var culture = ZhCulture;
@@ -635,22 +647,28 @@ internal sealed partial class CalendarPane : UserControl
         var scroll = new ScrollViewer { Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         scroll.Bind(BackgroundProperty, scroll.GetResourceObservable("SurfaceBrush"));
         scroll.Bind(ThemeProperty, scroll.GetResourceObservable("SlimScrollViewer"));
-        var hasPreservedOffset = preservedOffset is { } preserved && double.IsFinite(preserved);
+        var hasPreservedOffset = preservedOffset is { } preserved &&
+                                 double.IsFinite(preserved.X) && double.IsFinite(preserved.Y);
         var offsetApplied = false;
         void ApplyInitialOffset()
         {
-            if (offsetApplied || scroll.Viewport.Height <= 0) return;
-            var extent = Math.Max(24 * TimelineHourHeight, scroll.Extent.Height);
-            var max = Math.Max(0, extent - scroll.Viewport.Height);
-            var y = hasPreservedOffset
-                ? Math.Clamp(preservedOffset!.Value, 0, max)
-                : TimelineInitialScrollOffset(earliestTimedTop, scroll.Viewport.Height, extent);
-            scroll.Offset = new Vector(0, y);
+            if (offsetApplied || scroll.Viewport.Height <= 0 || scroll.Viewport.Width <= 0 || scroll.Extent.Width <= 0) return;
+            var extent = new Size(scroll.Extent.Width, Math.Max(24 * TimelineHourHeight, scroll.Extent.Height));
+            var viewport = scroll.Viewport;
+            Vector target;
+            if (hasPreservedOffset)
+                target = ClampTimelineOffset(preservedOffset!.Value, extent, viewport);
+            else
+            {
+                var y = TimelineInitialScrollOffset(earliestTimedTop, viewport.Height, extent.Height);
+                target = ClampTimelineOffset(new Vector(0, y), extent, viewport);
+            }
+            scroll.Offset = target;
             offsetApplied = true;
         }
-        scroll.Loaded += (_, _) => ApplyInitialOffset();
-        scroll.SizeChanged += (_, _) => ApplyInitialOffset();
-        Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Loaded);
+        scroll.Loaded += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Background);
+        scroll.SizeChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Background);
+        Avalonia.Threading.Dispatcher.UIThread.Post(ApplyInitialOffset, Avalonia.Threading.DispatcherPriority.Background);
         return scroll;
     }
 

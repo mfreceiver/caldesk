@@ -57,8 +57,10 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
     private async Task<Uri?> PropfindSingleHrefAsync(string path, string body, string property, string method, CancellationToken ct)
     {
         var (ms, target) = await SendDavAsync("PROPFIND", path, body, "0", ct).ConfigureAwait(false);
-        var response = ms.Responses.FirstOrDefault();
-        if (response is not null && (response.IsFailure || response.RejectedProperties.Contains(property)))
+        var response = ms.Responses.FirstOrDefault(r => HrefMatches(r.Href, target))
+            ?? ms.Responses.FirstOrDefault(r => MatchesDiscoveryResponse(r.Href, target));
+        if (response is not null && (response.IsFailure || response.RejectedProperties.Contains(property)
+            || response.StatusCode is < 200 or >= 300))
         {
             throw new FormatException($"DAV property {property} could not be read.");
         }
@@ -120,9 +122,15 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
                 throw await MapHttpFailureAsync("MKCALENDAR", target.AbsolutePath, resp, ct).ConfigureAwait(false);
             }
 
-            if (resp.Headers.Location is { } location)
+            if (resp.Headers.TryGetValues("Location", out var locations))
             {
-                target = ResolveCreatedLocation(target, location, home);
+                var values = locations.ToList();
+                if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]))
+                {
+                    throw InvalidCreatedLocation();
+                }
+
+                target = ResolveCreatedLocation(target, values[0].Trim(), home);
             }
         }
 
@@ -272,7 +280,7 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
                 return;
             }
 
-            if (resp.IsSuccessStatusCode || code is 404 or 410)
+            if (code is 200 or 204 or 404 or 410)
             {
                 return;
             }
@@ -339,18 +347,21 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         return uri;
     }
 
-    private static Uri ResolveCreatedLocation(Uri requestTarget, Uri location, Uri home)
+    private static Uri ResolveCreatedLocation(Uri requestTarget, string location, Uri home)
     {
-        if (!Uri.TryCreate(requestTarget, location.OriginalString, out var resolved)
+        if (!Uri.TryCreate(requestTarget, location, out var resolved)
             || !resolved.IsAbsoluteUri
-            || resolved.UserInfo.Length != 0
             || !IsSafeCollectionTarget(resolved, home))
         {
-            throw new CollectionOperationException("MKCALENDAR returned an unsafe or cross-origin Location.", CollectionOperationError.SafetyBlocked);
+            throw InvalidCreatedLocation();
         }
 
         return WithTrailingSlash(resolved);
     }
+
+    private static CollectionOperationException InvalidCreatedLocation() =>
+        new("服务器可能已创建集合，但返回地址无法验证，请先刷新同步核对后再重试，以免重复创建",
+            CollectionOperationError.InvalidResponse);
 
     private static bool IsSafeCollectionTarget(Uri target, Uri home)
     {
@@ -575,7 +586,20 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         return true;
     }
 
-    private static void EnsurePropPatchSucceeded(string xml, Uri target, IReadOnlyList<string> requested)
+    private static bool MatchesDiscoveryResponse(string? href, Uri target)
+    {
+        if (HrefMatches(href, target))
+        {
+            return true;
+        }
+
+        // Some servers answer PROPFIND on the well-known endpoint from their site root
+        // without issuing an HTTP redirect, and report the root URI in the response href.
+        return string.Equals(target.AbsolutePath, "/.well-known/caldav", StringComparison.Ordinal)
+            && HrefMatches(href, new Uri(target, "/"));
+    }
+
+    private static void EnsurePropPatchSucceeded(string xml, Uri target, IReadOnlyList<XName> requested)
     {
         XDocument doc;
         try
@@ -593,8 +617,8 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             throw new CollectionOperationException("PROPPATCH returned an invalid multistatus document.", CollectionOperationError.InvalidResponse);
         }
 
-        var accepted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var failures = new List<(string? Property, int Status)>();
+        var accepted = new HashSet<XName>();
+        var failures = new List<(XName? Property, int Status)>();
         var matchedResponse = false;
 
         foreach (var response in root.Elements(DavNs + "response"))
@@ -606,38 +630,39 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             }
 
             matchedResponse = true;
-            var responseStatus = DavResponse.ParseStatusCode(response.Element(DavNs + "status")?.Value);
-            if (responseStatus is >= 300)
+            var responseStatus = ParseOptionalStatus(response.Element(DavNs + "status"), "PROPPATCH response");
+            if (responseStatus is { } responseCode && responseCode is < 200 or >= 300)
             {
-                failures.Add((null, responseStatus.Value));
+                failures.Add((null, responseCode));
             }
 
             foreach (var propstat in response.Elements(DavNs + "propstat"))
             {
-                var status = DavResponse.ParseStatusCode(propstat.Element(DavNs + "status")?.Value);
+                var status = ParseOptionalStatus(propstat.Element(DavNs + "status"), "PROPPATCH propstat");
                 var props = propstat.Element(DavNs + "prop")?.Elements().ToList() ?? [];
                 if (status is null)
                 {
                     throw new CollectionOperationException("PROPPATCH propstat is missing a valid status.", CollectionOperationError.InvalidResponse);
                 }
 
-                if (status is >= 200 and < 300)
+                var code = status.Value;
+                if (code is >= 200 and < 300)
                 {
                     foreach (var prop in props)
                     {
-                        accepted.Add(prop.Name.LocalName);
+                        accepted.Add(prop.Name);
                     }
                 }
                 else
                 {
                     if (props.Count == 0)
                     {
-                        failures.Add((null, status.Value));
+                        failures.Add((null, code));
                     }
 
                     foreach (var prop in props)
                     {
-                        failures.Add((prop.Name.LocalName, status.Value));
+                        failures.Add((prop.Name, code));
                     }
                 }
             }
@@ -650,10 +675,16 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
 
         if (failures.Count > 0)
         {
-            var first = failures[0];
-            var error = MapStatus(first.Status);
-            var detail = first.Property is null ? "" : $" for property '{first.Property}'";
-            throw new CollectionOperationException($"PROPPATCH failed{detail}: {first.Status}.", error, first.Status);
+            var primaryIndex = failures.FindIndex(f => f.Status != 424);
+            if (primaryIndex < 0)
+            {
+                primaryIndex = 0;
+            }
+
+            var primary = failures[primaryIndex];
+            var error = MapStatus(primary.Status);
+            var detail = primary.Property is null ? "" : $" for property '{primary.Property}'";
+            throw new CollectionOperationException($"PROPPATCH failed{detail}: {primary.Status}.", error, primary.Status);
         }
 
         var missing = requested.FirstOrDefault(name => !accepted.Contains(name));
@@ -691,35 +722,36 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
         foreach (var response in responses)
         {
             var href = response.Element(DavNs + "href")?.Value.Trim();
-            if (!HrefMatches(href, target))
+            if (HrefMatches(href, target))
             {
-                continue;
+                matched = true;
             }
 
-            matched = true;
             var hadOutcome = false;
-            var responseStatus = DavResponse.ParseStatusCode(response.Element(DavNs + "status")?.Value);
-            if (responseStatus is not null)
+            var responseStatusElement = response.Element(DavNs + "status");
+            if (responseStatusElement is not null)
             {
+                var responseStatus = ParseRequiredStatus(responseStatusElement, "DELETE response");
                 hadOutcome = true;
-                if (responseStatus is >= 300)
+                if (responseStatus is < 200 or >= 300)
                 {
-                    throw new CollectionOperationException($"DELETE failed: {responseStatus}.", MapStatus(responseStatus.Value), responseStatus);
+                    throw DeleteFailure(responseStatus);
                 }
             }
 
             foreach (var propstat in response.Elements(DavNs + "propstat"))
             {
-                var status = DavResponse.ParseStatusCode(propstat.Element(DavNs + "status")?.Value);
-                if (status is null)
+                var propstatStatus = propstat.Element(DavNs + "status");
+                if (propstatStatus is null)
                 {
-                    continue;
+                    throw new CollectionOperationException("DELETE propstat is missing a status.", CollectionOperationError.InvalidResponse);
                 }
 
+                var status = ParseRequiredStatus(propstatStatus, "DELETE propstat");
                 hadOutcome = true;
                 if (status is < 200 or >= 300)
                 {
-                    throw new CollectionOperationException($"DELETE failed: {status}.", MapStatus(status.Value), status);
+                    throw DeleteFailure(status);
                 }
             }
 
@@ -734,6 +766,28 @@ public sealed partial class CalDavClient : ICalDavCollectionClient
             throw new CollectionOperationException("DELETE multistatus response did not reference the target collection.", CollectionOperationError.InvalidResponse);
         }
     }
+
+    private static CollectionOperationException DeleteFailure(int status) =>
+        new($"DELETE failed: {status}.", MapStatus(status), status);
+
+    private static int ParseRequiredStatus(XElement? statusElement, string context)
+    {
+        if (statusElement is null)
+        {
+            throw new CollectionOperationException($"{context} is missing a status.", CollectionOperationError.InvalidResponse);
+        }
+
+        var status = DavResponse.ParseStatusCode(statusElement.Value);
+        if (status is null || status.Value is < 100 or > 599)
+        {
+            throw new CollectionOperationException($"{context} has an invalid status.", CollectionOperationError.InvalidResponse);
+        }
+
+        return status.Value;
+    }
+
+    private static int? ParseOptionalStatus(XElement? statusElement, string context) =>
+        statusElement is null ? null : ParseRequiredStatus(statusElement, context);
 
     private static CollectionOperationException MapCalDavException(string method, CalDavException ex)
     {

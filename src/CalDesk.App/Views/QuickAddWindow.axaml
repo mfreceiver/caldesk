@@ -123,7 +123,7 @@
                  slim scrollbar takes its own column only while the body scrolls. -->
             <ScrollViewer Grid.Row="1" Name="BodyScrollViewer" Theme="{StaticResource SlimScrollViewer}" Padding="0"
                           HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <Grid Name="FieldsPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                <Grid Name="FieldsPanel" IsEnabled="{Binding !IsSaving}" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
 
                     <Border Grid.Row="0" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="1"
                             Margin="0,0,0,16" IsVisible="{Binding !IsEditing}">
@@ -259,8 +259,8 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- 备注 -->
-                    <Grid IsVisible="{Binding IsEvent}" Grid.Row="9" Margin="0,0,0,12" ColumnDefinitions="64,*">
+                    <!-- 备注：日程与待办共享同一份草稿 -->
+                    <Grid Grid.Row="9" Margin="0,0,0,12" ColumnDefinitions="64,*">
                         <TextBlock Text="备注" VerticalAlignment="Top" Margin="0,4,0,0" Foreground="{DynamicResource MutedForegroundBrush}" />
                         <TextBox Name="NotesBox" Grid.Column="1" Theme="{StaticResource CardTextBox}" AutomationProperties.Name="备注"
                                  PlaceholderText="添加备注、议程或相关链接" AcceptsReturn="True" TextWrapping="Wrap"
@@ -306,9 +306,10 @@
                             Foreground="{DynamicResource DangerBrush}" IsVisible="{Binding IsEditing}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Button Content="取消" Theme="{StaticResource CardButton}" Command="{Binding CancelCommand}" IsCancel="True" />
+                    <Button Content="取消" Theme="{StaticResource CardButton}" Command="{Binding CancelCommand}" IsCancel="True"
+                            IsEnabled="{Binding !IsSaving}" />
                     <Button Content="保存" Theme="{StaticResource CardPrimaryButton}" Command="{Binding SaveCommand}"
-                            IsDefault="True" ToolTip.Tip="Ctrl+Enter 保存" />
+                            IsDefault="True" ToolTip.Tip="Ctrl+Enter 保存" IsEnabled="{Binding !IsSaving}" />
                 </StackPanel>
             </Grid>
         </Grid>

@@ -4,7 +4,12 @@ using Microsoft.Data.Sqlite;
 
 namespace CalDesk.Storage;
 
-internal sealed class CalendarRepository : ICalendarRepository, ICalendarCollectionManager
+/// <summary>Outcome of the final local step after a remote collection DELETE succeeded.</summary>
+/// <param name="Removed">True when no pending local work remained and the local collection was removed atomically.</param>
+/// <param name="Summary">Safety snapshot taken in the same transaction; null when the row was already absent.</param>
+public sealed record RemoteDeleteFinalization(bool Removed, CollectionSafetySummary? Summary);
+
+public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectionManager
 {
     private readonly CalDeskDatabase _db;
 
@@ -259,6 +264,71 @@ internal sealed class CalendarRepository : ICalendarRepository, ICalendarCollect
                     throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
             }
         }, ct);
+
+    /// <summary>
+    /// Finalizes a calendar deletion after the remote DELETE succeeded. Re-checks read-only state,
+    /// pending uploads and conflicts inside one transaction: when clean, marks the calendar missing and
+    /// deletes sync operations, events, sync state and the calendar row atomically; otherwise keeps all
+    /// local data, marks the row missing and reports the latest counters so callers can warn the user.
+    /// </summary>
+    public async Task<RemoteDeleteFinalization> TryFinalizeRemoteDeleteAsync(Guid calendarId, CancellationToken ct = default)
+    {
+        RemoteDeleteFinalization finalization = new(false, null);
+        await _db.RunInTransactionAsync(async () =>
+        {
+            var summary = await GetCalendarSafetySummaryAsync(calendarId, ct);
+            if (summary is null)
+            {
+                finalization = new RemoteDeleteFinalization(false, null);
+                return;
+            }
+
+            if (!summary.IsReadOnly && !summary.HasPendingChanges)
+            {
+                await using var lease = await _db.LeaseCommandAsync();
+                await using (var cmd = lease.CreateCommand())
+                {
+                    cmd.CommandText = """
+                        DELETE FROM sync_operations
+                        WHERE event_id IN (SELECT id FROM events WHERE calendar_id = @id)
+                        """;
+                    cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await using (var cmd = lease.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM events WHERE calendar_id = @id";
+                    cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await using (var cmd = lease.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM sync_state WHERE calendar_id = @id";
+                    cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await using (var cmd = lease.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM calendars WHERE id = @id";
+                    cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                    if (await cmd.ExecuteNonQueryAsync(ct) != 1)
+                        throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
+                }
+                finalization = new RemoteDeleteFinalization(true, summary);
+                return;
+            }
+
+            await using (var lease = await _db.LeaseCommandAsync())
+            await using (var cmd = lease.CreateCommand())
+            {
+                cmd.CommandText = "UPDATE calendars SET is_missing_on_server = 1 WHERE id = @id";
+                cmd.Parameters.AddWithValue("@id", DbConvert.ToText(calendarId));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            finalization = new RemoteDeleteFinalization(false, summary with { IsMissingOnServer = true });
+        }, ct);
+        return finalization;
+    }
 
     public async Task ClearAllSyncTokensAsync(CancellationToken ct = default)
     {

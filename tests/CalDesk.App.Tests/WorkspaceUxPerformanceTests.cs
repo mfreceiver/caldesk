@@ -71,6 +71,45 @@ public sealed class WorkspaceUxPerformanceTests
         };
     }
 
+    private static WorkspaceData OverlappingDay(DateOnly date, int timedCount, bool withAllDay = false)
+    {
+        var start = new DateTimeOffset(date.ToDateTime(new TimeOnly(10, 0), DateTimeKind.Local));
+        var events = new List<OccurrenceItem>();
+        for (var i = 0; i < timedCount; i++)
+        {
+            events.Add(new OccurrenceItem
+            {
+                StartUtc = start.ToUniversalTime(),
+                EndUtc = start.AddHours(1).ToUniversalTime(),
+                EventId = Guid.NewGuid(),
+                Summary = $"并发会议 {i + 1}",
+                Color = "#137165",
+                TimeLabel = "10:00",
+                TimeRangeLabel = "10:00–11:00",
+                IsOngoing = true,
+                SyncStatus = SyncStatus.NewLocal
+            });
+        }
+        if (withAllDay)
+        {
+            var dayStart = new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+            events.Add(new OccurrenceItem
+            {
+                StartUtc = dayStart.ToUniversalTime(),
+                EndUtc = dayStart.AddDays(1).ToUniversalTime(),
+                EventId = Guid.NewGuid(),
+                Summary = "全天事项",
+                Color = "#137165",
+                TimeLabel = "全天",
+                TimeRangeLabel = "全天",
+                IsAllDay = true,
+                SyncStatus = SyncStatus.NewLocal
+            });
+        }
+        return new WorkspaceData(new Dictionary<DateOnly, IReadOnlyList<OccurrenceItem>> { [date] = events },
+            [], [], [], new Dictionary<Guid, string>());
+    }
+
     [AvaloniaFact]
     public void MotionPlayer_RestartsCancelsAndRestoresVisualState()
     {
@@ -115,6 +154,145 @@ public sealed class WorkspaceUxPerformanceTests
             Assert.False(player.IsAnimating);
             Assert.Equal(1, target.Opacity);
             Assert.Null(target.RenderTransform);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task MotionPlayer_RestoresExistingTranslateTransformAfterCancelAndCompletion()
+    {
+        var initial = new TranslateTransform(12, -4);
+        var target = new Border { Width = 200, Height = 120, Background = Brushes.SlateGray, RenderTransform = initial };
+        var window = new Window { Width = 500, Height = 320, Content = target };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var player = new MotionPlayer(target);
+            Assert.True(player.Play(fromOpacity: 0.5, offsetX: 8, offsetY: 3, durationMs: 80, minWidth: 100, minHeight: 80));
+            Assert.Same(initial, target.RenderTransform);
+            Assert.Equal(20, initial.X, 3);
+            Assert.Equal(-1, initial.Y, 3);
+
+            player.Cancel();
+            Assert.False(player.IsAnimating);
+            Assert.Same(initial, target.RenderTransform);
+            Assert.Equal(12, initial.X, 3);
+            Assert.Equal(-4, initial.Y, 3);
+            Assert.Equal(1, target.Opacity);
+
+            Assert.True(player.Play(fromOpacity: 0.5, offsetX: -6, offsetY: 2, durationMs: 80, minWidth: 100, minHeight: 80));
+            Assert.Equal(6, initial.X, 3);
+            Assert.Equal(-2, initial.Y, 3);
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (player.IsAnimating && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            Assert.False(player.IsAnimating);
+            Assert.Equal(1, player.CompletedCount);
+            Assert.Same(initial, target.RenderTransform);
+            Assert.Equal(12, initial.X, 3);
+            Assert.Equal(-4, initial.Y, 3);
+            Assert.Equal(1, target.Opacity);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TimelineRefreshPreservesBothOffsetsClampsAndResetsOnNavigationOrModeChange()
+    {
+        var date = new DateOnly(2026, 12, 7);
+        var day = new WorkspaceState(WorkspaceMode.Day, date, date, date);
+        var actions = Actions();
+        var wide = OverlappingDay(date, timedCount: 6, withAllDay: true);
+        var calendar = new CalendarPane();
+        var window = new Window { Width = 380, Height = 620, Content = calendar };
+        window.Show();
+        try
+        {
+            void Settle()
+            {
+                Dispatcher.UIThread.RunJobs();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            calendar.Render(day, wide, actions);
+            Settle();
+            var first = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.True(first.Viewport.Width > 0 && first.Viewport.Height > 0);
+            var firstMaxX = first.Extent.Width - first.Viewport.Width;
+            var firstMaxY = first.Extent.Height - first.Viewport.Height;
+            Assert.True(firstMaxX > 80, $"expected horizontal overflow, extent={first.Extent.Width}, viewport={first.Viewport.Width}");
+            Assert.True(firstMaxY > 100, $"expected vertical overflow, extent={first.Extent.Height}, viewport={first.Viewport.Height}");
+            var saved = new Vector(120, 400);
+            first.Offset = saved;
+            Assert.Equal(saved.X, first.Offset.X, 3);
+            Assert.Equal(saved.Y, first.Offset.Y, 3);
+
+            // A same-range refresh rebuilds the timeline without losing either scroll axis.
+            calendar.Render(day, wide with { }, actions);
+            Settle();
+            var second = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.NotSame(first, second);
+            Assert.Equal(saved.X, second.Offset.X, 3);
+            Assert.Equal(saved.Y, second.Offset.Y, 3);
+
+            // Offsets beyond the refreshed extent clamp to [0, Extent - Viewport] on both axes.
+            var secondMaxX = second.Extent.Width - second.Viewport.Width;
+            var secondMaxY = second.Extent.Height - second.Viewport.Height;
+            second.Offset = new Vector(secondMaxX, secondMaxY);
+            var stale = second.Offset;
+            var narrow = OverlappingDay(date, timedCount: 3);
+            calendar.Render(day, narrow, actions);
+            Settle();
+            var third = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            var thirdMaxX = third.Extent.Width - third.Viewport.Width;
+            var thirdMaxY = third.Extent.Height - third.Viewport.Height;
+            Assert.True(thirdMaxX > 0, $"expected remaining horizontal overflow, got {thirdMaxX}");
+            Assert.True(thirdMaxX < stale.X, $"expected narrower extent, thirdMaxX={thirdMaxX}, staleX={stale.X}");
+            Assert.True(thirdMaxY < stale.Y, $"expected shorter extent, thirdMaxY={thirdMaxY}, staleY={stale.Y}");
+            Assert.True(Math.Abs(thirdMaxX - third.Offset.X) <= 0.001,
+                $"X not clamped: maxX={thirdMaxX}, offset={third.Offset.X}, extent={third.Extent.Width}, viewport={third.Viewport.Width}, stale={stale}, second extent={second.Extent.Width}, viewport={second.Viewport.Width}");
+            Assert.Equal(thirdMaxY, third.Offset.Y, 3);
+
+            // Changing the displayed date range resets X to 0 and puts Y at the smart work-hour position.
+            var next = date.AddDays(1);
+            var nextDay = new WorkspaceState(WorkspaceMode.Day, next, next, next);
+            calendar.Render(nextDay, Sample(next), actions);
+            Settle();
+            var paged = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.Equal(0, paged.Offset.X, 3);
+            var pagedExtent = Math.Max(24 * CalendarPane.TimelineHourPitch, paged.Extent.Height);
+            var pagedExpectedY = CalendarPane.TimelineInitialScrollOffset(
+                9.5 * CalendarPane.TimelineHourPitch, paged.Viewport.Height, pagedExtent);
+            Assert.True(pagedExpectedY > 0);
+            Assert.Equal(pagedExpectedY, paged.Offset.Y, 3);
+
+            // Switching view mode resets the same way even when the date range is unchanged.
+            var after = next.AddDays(1);
+            var wideAfter = OverlappingDay(after, timedCount: 6);
+            calendar.Render(new WorkspaceState(WorkspaceMode.Day, after, after, after), wideAfter, actions);
+            Settle();
+            var located = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            var locatedMaxX = located.Extent.Width - located.Viewport.Width;
+            Assert.True(locatedMaxX > 80, $"expected horizontal overflow, got {locatedMaxX}");
+            located.Offset = new Vector(80, 300);
+            Assert.Equal(80, located.Offset.X, 3);
+            Assert.Equal(300, located.Offset.Y, 3);
+
+            var weekAfter = new WorkspaceState(WorkspaceMode.Week, after, after, after);
+            calendar.Render(weekAfter, wideAfter, actions);
+            Settle();
+            var switched = calendar.GetVisualDescendants().OfType<ScrollViewer>().Single();
+            Assert.Equal(0, switched.Offset.X, 3);
+            var switchedExtent = Math.Max(24 * CalendarPane.TimelineHourPitch, switched.Extent.Height);
+            var switchedExpectedY = CalendarPane.TimelineInitialScrollOffset(
+                10 * CalendarPane.TimelineHourPitch, switched.Viewport.Height, switchedExtent);
+            Assert.Equal(switchedExpectedY, switched.Offset.Y, 3);
+            Assert.NotEqual(300, switched.Offset.Y, 3);
         }
         finally { window.Close(); }
     }

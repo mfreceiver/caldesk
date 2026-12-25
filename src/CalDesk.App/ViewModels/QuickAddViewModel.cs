@@ -43,6 +43,9 @@ public sealed partial class QuickAddViewModel : ObservableObject
     private TodoSession? _todoSession;
     private bool _todoUnconfirmed;
     internal bool TodoSaved { get; private set; }
+
+    /// <summary>Set only when this dialog is closing because a save/delete/convert succeeded.</summary>
+    internal bool CloseAfterSave { get; private set; }
     private CancellationToken _todoCancellation;
     private bool _syncingDates;
     private bool _todoDateCleared;
@@ -79,6 +82,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         {
             TodoDue = due?.ToDateTime(TimeOnly.MinValue);
             _todoDateCleared = startAsTodo && due is null;
+            CloseAfterSave = false;
             IsTodo = startAsTodo;
         }
         finally { _isInitializing = false; }
@@ -258,12 +262,12 @@ public sealed partial class QuickAddViewModel : ObservableObject
         : AvailableCalendars.Count == 0 ? "没有可写日历，请右键托盘图标，在「设置」中检查日历"
         : null;
 
-    public bool CanSave => !IsBusy && (IsTodo ? !string.IsNullOrWhiteSpace(Title) && !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
+    public bool CanSave => !IsBusy && !IsSaving && (IsTodo ? !string.IsNullOrWhiteSpace(Title) && !TodoSaved && !_todoUnconfirmed && SelectedTodoList is { IsReadOnly: false, IsMissingOnServer: false } : _editing?.SyncStatus != SyncStatus.Conflict
         && (!IsEditing || EditingWritable) && SelectedCalendar is { IsReadOnly: false, IsMissingOnServer: false });
-    public bool CanDelete => !IsBusy && IsEditing && _moveStillCurrent is null && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
+    public bool CanDelete => !IsBusy && !IsSaving && IsEditing && _moveStillCurrent is null && EditingWritable && _editing?.SyncStatus != SyncStatus.Conflict;
 
     /// <summary>Editing an existing event can offer a non-destructive copy into a new task.</summary>
-    public bool CanConvertToTodo => IsEditing && IsEvent && !IsBusy;
+    public bool CanConvertToTodo => IsEditing && IsEvent && !IsBusy && !IsSaving;
 
     /// <summary>Snapshot produced by "转为待办"; null unless that bridge was chosen.</summary>
     [ObservableProperty]
@@ -273,6 +277,12 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanConvertToTodo))]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand), nameof(ConvertToTodoCommand))]
     private bool _isBusy;
+
+    /// <summary>True while an async save is in flight; locks the form and the save path.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSave), nameof(CanDelete), nameof(CanConvertToTodo))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(DeleteCommand), nameof(ConvertToTodoCommand))]
+    private bool _isSaving;
 
     [ObservableProperty] private string _location = string.Empty;
     [ObservableProperty]
@@ -346,6 +356,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         _moveStillCurrent = null;
         _editing = null;
         TodoDraft = null;
+        CloseAfterSave = false;
         IsEditing = false;
         _endUserEdited = false;
         _todoDateCleared = false;
@@ -427,6 +438,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         _moveStillCurrent = null;
         TodoDraft = null;
+        CloseAfterSave = false;
         _editing = evt;
         _editingCalendar = _calendars.FirstOrDefault(c => c.Id == evt.CalendarId);
         IsEditing = true;
@@ -690,6 +702,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     {
         if (!CanConvertToTodo) return;
         TodoDraft = new EventTodoDraft(Title ?? string.Empty, Notes ?? string.Empty, DateOnly.FromDateTime(StartDate));
+        CloseAfterSave = true;
         RequestClose?.Invoke();
     }
 
@@ -699,16 +712,19 @@ public sealed partial class QuickAddViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAsync()
     {
+        if (IsSaving) return;
         ClearValidation();
 
         if (!CanSave) { ReportCannotSave(); return; }
+        CloseAfterSave = false;
         if (IsTodo)
         {
             if (_todoSession == null || SelectedTodoList is not { } destination) return;
+            IsSaving = true;
             IsBusy = true;
             try
             {
-                await _todoSession.CreateAsync(destination, Title, TodoDue is { } due ? DateOnly.FromDateTime(due) : null, CancellationToken.None);
+                await _todoSession.CreateAsync(destination, Title, TodoDue is { } due ? DateOnly.FromDateTime(due) : null, CancellationToken.None, description: Notes);
             }
             catch (Exception ex)
             {
@@ -716,11 +732,12 @@ public sealed partial class QuickAddViewModel : ObservableObject
                 SetValidation(TodoSession.ErrorMessage(ex));
                 return;
             }
-            finally { IsBusy = false; }
+            finally { IsSaving = false; IsBusy = false; }
             TodoSaved = true;
             var preferences = TodoPreferenceService.ForAccount(_settings, destination.AccountId);
             preferences.LastUsedList = destination.RemoteUrl;
             _settings.TodoPreferences[destination.AccountId] = preferences;
+            CloseAfterSave = true;
             RequestClose?.Invoke();
             return;
         }
@@ -745,6 +762,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
 
         var evt = BuildEventForSave(calendar, startDateOnly, tz, range, reminder);
 
+        IsSaving = true;
         IsBusy = true;
         try
         {
@@ -767,9 +785,11 @@ public sealed partial class QuickAddViewModel : ObservableObject
         }
         finally
         {
+            IsSaving = false;
             IsBusy = false;
         }
 
+        CloseAfterSave = true;
         RequestClose?.Invoke();
     }
 
@@ -888,6 +908,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
         if (!CanDelete || _editing is not { } current || !_confirmDelete(DeletePrompt(current)))
             return;
 
+        IsSaving = true;
         IsBusy = true;
         try
         {
@@ -902,9 +923,11 @@ public sealed partial class QuickAddViewModel : ObservableObject
         }
         finally
         {
+            IsSaving = false;
             IsBusy = false;
         }
 
+        CloseAfterSave = true;
         RequestClose?.Invoke();
     }
 
@@ -936,7 +959,7 @@ public sealed partial class QuickAddViewModel : ObservableObject
     public void ReportCannotSave()
     {
         ClearValidation();
-        if (IsBusy) return;
+        if (IsBusy || IsSaving) return;
         if (string.IsNullOrWhiteSpace(Title)) { SetValidation("请输入标题"); return; }
         if (IsTodo)
         {

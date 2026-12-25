@@ -204,6 +204,43 @@ public sealed class TodoStore(CalDeskDatabase database) : ITodoStore, ITodoListM
         }, ct);
     }
 
+    /// <summary>
+    /// Finalizes a task-list deletion after the remote DELETE succeeded. Re-checks read-only state,
+    /// pending uploads and conflicts inside one transaction: when clean, marks the list missing and
+    /// deletes outbox rows, cached resources, revision tombstones and the list row atomically; otherwise
+    /// keeps all local data, marks the list missing and reports the latest counters to the caller.
+    /// </summary>
+    public async Task<RemoteDeleteFinalization> TryFinalizeRemoteDeleteAsync(Guid accountId, string listUrl, CancellationToken ct = default)
+    {
+        ValidateListUrl(listUrl);
+        RemoteDeleteFinalization finalization = new(false, null);
+        await database.RunInTransactionAsync(async () =>
+        {
+            var summary = await GetListSafetySummaryAsync(accountId, listUrl, ct);
+            if (summary is null)
+            {
+                finalization = new RemoteDeleteFinalization(false, null);
+                return;
+            }
+
+            if (!summary.IsReadOnly && !summary.HasPendingChanges)
+            {
+                await ExecuteAsync("DELETE FROM todo_outbox WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+                await ExecuteAsync("DELETE FROM todo_resources WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+                await ExecuteAsync("DELETE FROM todo_revision_tombstones WHERE account_id=$account AND list_url=$list", accountId, listUrl, null, ct);
+                var removed = await ExecuteAsync("DELETE FROM todo_lists WHERE account_id=$account AND remote_url=$list", accountId, listUrl, null, ct);
+                if (removed != 1)
+                    throw new CollectionOperationException("Task list was not found in local storage.", CollectionOperationError.NotFound);
+                finalization = new RemoteDeleteFinalization(true, summary);
+                return;
+            }
+
+            await ExecuteAsync("UPDATE todo_lists SET is_missing=1 WHERE account_id=$account AND remote_url=$list", accountId, listUrl, null, ct);
+            finalization = new RemoteDeleteFinalization(false, summary with { IsMissingOnServer = true });
+        }, ct);
+        return finalization;
+    }
+
     private static void ValidateListUrl(string listUrl)
     {
         if (string.IsNullOrWhiteSpace(listUrl))

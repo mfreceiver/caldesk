@@ -61,8 +61,17 @@ public partial class QuickAddWindow : Window
         AddHandler(KeyDownEvent, OnPreviewKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
-            if (DataContext is QuickAddViewModel vm && (vm.IsBusy ||
-                (vm.IsTodo && !vm.TodoSaved && !string.IsNullOrWhiteSpace(vm.Title) && !ConfirmDiscardTodo())))
+            if (DataContext is not QuickAddViewModel vm)
+                return;
+            // A successful save/delete/convert closes directly, regardless of the kind at close time.
+            if (vm.CloseAfterSave)
+                return;
+            if (vm.IsSaving || vm.IsBusy)
+            {
+                e.Cancel = true;
+                return;
+            }
+            if (vm.IsTodo && !vm.TodoSaved && !string.IsNullOrWhiteSpace(vm.Title) && !ConfirmDiscardTodo())
                 e.Cancel = true;
         };
 
@@ -149,7 +158,7 @@ public partial class QuickAddWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (DataContext is not QuickAddViewModel vm) return;
+        if (DataContext is not QuickAddViewModel vm || vm.IsSaving) return;
         if (e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Control) != 0)
         {
             e.Handled = true;
@@ -169,8 +178,8 @@ public partial class QuickAddWindow : Window
         Close();
     }
 
-    private void OnEventKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel vm) vm.IsTodo = false; }
-    private void OnTodoKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel vm) vm.IsTodo = true; }
+    private void OnEventKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel { IsSaving: false } vm) vm.IsTodo = false; }
+    private void OnTodoKind(object? sender, RoutedEventArgs e) { if (DataContext is QuickAddViewModel { IsSaving: false } vm) vm.IsTodo = true; }
 
     private void OnOpened(object? sender, EventArgs e)
     {
@@ -197,7 +206,8 @@ public partial class QuickAddWindow : Window
 
     private void OnClose(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not QuickAddViewModel { IsBusy: true })
-            Close();
+        if (DataContext is QuickAddViewModel vm && (vm.IsBusy || vm.IsSaving))
+            return;
+        Close();
     }
 }

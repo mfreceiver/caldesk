@@ -15,6 +15,8 @@ using CalDesk.App.Views;
 using CalDesk.CalDav;
 using CalDesk.Core.Models;
 using CalDesk.Core.Services;
+using CalDesk.Storage;
+using Microsoft.Data.Sqlite;
 
 namespace CalDesk.App.Tests;
 
@@ -562,6 +564,188 @@ public sealed class UnifiedItemWorkflowTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task EventToTodoConversionPersistsNotesAndDueThroughLocalSqliteStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        using var todoDb = await TempTodoStorage.CreateAsync(ct);
+        var store = fixture.Harness.Store;
+        var events = new EventService(store.Events, store.SyncOperations, store);
+        var calendars = store.Calendars.GetAllAsync().GetAwaiter().GetResult().ToList();
+        var original = store.Events.FindByUidAsync(fixture.Personal.Id, "ongoing").GetAwaiter().GetResult()!;
+        var originalSnapshot = (original.Summary, original.Description, original.StartUtc, original.EndUtc, original.Uid);
+
+        var vm = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, calendars, _ => false);
+        vm.InitializeForEdit(original);
+        vm.Title = "日程转待办";
+        vm.Notes = "第一行备注\n第二行，含逗号；与反斜杠\\与换行";
+        var due = fixture.Today.AddDays(4);
+        vm.StartDate = due.ToDateTime(TimeOnly.MinValue);
+        vm.EndDate = vm.StartDate;
+        vm.IsAllDay = true;
+        vm.ConvertToTodoCommand.Execute(null);
+
+        Assert.True(vm.CloseAfterSave);
+        var snapshot = Assert.IsType<EventTodoDraft>(vm.TodoDraft);
+        Assert.Equal("日程转待办", snapshot.Title);
+        Assert.Equal(vm.Notes, snapshot.Notes);
+        Assert.Equal(due, snapshot.Due);
+
+        await using var session = new TodoSession(todoDb.Store.Todos,
+            _ => Task.FromResult<Account?>(todoDb.Account), () => { });
+        var saveVm = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, calendars, _ => false);
+        await saveVm.InitializeTodosAsync(session, due, false, ct);
+        saveVm.InitializeForTodoFromEvent(snapshot);
+        Assert.True(saveVm.IsTodo);
+        Assert.NotNull(saveVm.SelectedTodoList);
+        Assert.Equal(snapshot.Title, saveVm.Title);
+        Assert.Equal(snapshot.Notes, saveVm.Notes);
+
+        await saveVm.SaveCommand.ExecuteAsync(null);
+        Assert.True(saveVm.TodoSaved);
+        Assert.True(saveVm.CloseAfterSave);
+
+        // Reopen from SQLite through a fresh session: DESCRIPTION, title and due must round-trip.
+        await using var reopened = new TodoSession(todoDb.Store.Todos,
+            _ => Task.FromResult<Account?>(todoDb.Account), () => { });
+        var row = Assert.Single(await reopened.LoadAsync(todoDb.List, ct));
+        Assert.Equal("日程转待办", row.Title);
+        Assert.Equal(due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), row.Due);
+        var editor = row.Edit();
+        Assert.Equal("日程转待办", editor.Title);
+        Assert.Equal(snapshot.Notes, editor.Description);
+        Assert.Equal(due, DateOnly.Parse(editor.OriginalDue!, CultureInfo.InvariantCulture));
+
+        var after = store.Events.FindByUidAsync(fixture.Personal.Id, "ongoing").GetAwaiter().GetResult()!;
+        Assert.Equal(originalSnapshot.Summary, after.Summary);
+        Assert.Equal(originalSnapshot.Description, after.Description);
+        Assert.Equal(originalSnapshot.StartUtc, after.StartUtc);
+        Assert.Equal(originalSnapshot.EndUtc, after.EndUtc);
+        Assert.Equal(originalSnapshot.Uid, after.Uid);
+    }
+
+    [AvaloniaFact]
+    public void TodoToEventConversionIncludesCommittedStepsAndUncommittedDraftLines()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("- [x] 已完成步骤\n- [ ] 未完成步骤");
+        var window = new TodoEditorWindow(draft, null, allowConvertToEvent: true);
+        window.Show();
+        try
+        {
+            Field<TextBox>(window, "_newSteps").Text = "未提交草稿一\n未提交草稿二";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Click(window, "转为日程");
+
+            Assert.False(window.IsVisible);
+            var snapshot = window.EventDraft;
+            Assert.NotNull(snapshot);
+            Assert.Equal("[x] 已完成步骤\n[ ] 未完成步骤\n未提交草稿一\n未提交草稿二", snapshot.Notes);
+            Assert.Equal(2, draft.Steps!.Count);
+            Assert.DoesNotContain(draft.Steps, step => step.Text.Contains("未提交", StringComparison.Ordinal));
+            Assert.Equal("- [x] 已完成步骤\n- [ ] 未完成步骤", draft.Description);
+        }
+        finally { if (window.IsVisible) window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task QuickAddSaveLocksFormClosesCleanlyAndDoesNotDuplicate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new CalendarViewFixture();
+        using var todoDb = await TempTodoStorage.CreateAsync(ct);
+        var gate = new TaskCompletionSource<Account?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gated = false;
+        Func<CancellationToken, Task<Account?>> account = _ =>
+            gated ? gate.Task : Task.FromResult<Account?>(todoDb.Account);
+        await using var session = new TodoSession(todoDb.Store.Todos, account, () => { });
+        var store = fixture.Harness.Store;
+        var events = new EventService(store.Events, store.SyncOperations, store);
+        var calendars = store.Calendars.GetAllAsync().GetAwaiter().GetResult().ToList();
+        var vm = new QuickAddViewModel(events, new AppSettings(), fixture.Harness.Runner, calendars, _ => false);
+        await vm.InitializeTodosAsync(session, fixture.Today, true, ct);
+        Assert.NotNull(vm.SelectedTodoList);
+        vm.Title = "保存中锁定";
+
+        var discardChecks = 0;
+        var closeRequests = 0;
+        var window = new QuickAddWindow
+        {
+            DataContext = vm,
+            ConfirmDiscardTodo = () => { discardChecks++; return false; },
+        };
+        vm.RequestClose += () => { closeRequests++; window.Close(); };
+        window.Show();
+        try
+        {
+            gated = true;
+            var save = vm.SaveCommand.ExecuteAsync(null);
+            Assert.True(vm.IsSaving);
+            Assert.True(vm.IsBusy);
+
+            var fields = window.FindControl<Grid>("FieldsPanel")!;
+            var titleBox = window.FindControl<TextBox>("TitleBox")!;
+            Assert.False(fields.IsEnabled);
+            Assert.False(titleBox.IsEffectivelyEnabled);
+            var eventKind = window.GetVisualDescendants().OfType<RadioButton>()
+                .Single(button => Equals(button.Content, "日程"));
+            var todoKind = window.GetVisualDescendants().OfType<RadioButton>()
+                .Single(button => Equals(button.Content, "待办"));
+            Assert.False(eventKind.IsEffectivelyEnabled);
+            Assert.False(todoKind.IsEffectivelyEnabled);
+            var saveButton = window.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "保存"));
+            Assert.False(saveButton.IsEffectivelyEnabled);
+
+            eventKind.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(vm.IsTodo);
+            await vm.SaveCommand.ExecuteAsync(null);
+            Assert.True(vm.IsSaving);
+            Assert.Equal(0, closeRequests);
+
+            gate.SetResult(todoDb.Account);
+            await save;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.False(vm.IsSaving);
+            Assert.False(vm.IsBusy);
+            Assert.True(vm.TodoSaved);
+            Assert.True(vm.CloseAfterSave);
+            Assert.Equal(1, closeRequests);
+            Assert.Equal(0, discardChecks);
+            Assert.False(window.IsVisible);
+            Assert.Single(await session.LoadAsync(todoDb.List, ct));
+        }
+        finally
+        {
+            gate.TrySetResult(todoDb.Account);
+            if (window.IsVisible) window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void TodoEditorWindowSystemCloseOnDirtyDraftShowsDiscardConfirmation()
+    {
+        var draft = TodoEditorDraftRegressionTests.Draft("原始备注");
+        var window = new TodoEditorWindow(draft, null, allowConvertToEvent: true);
+        window.Show();
+        try
+        {
+            Field<TextBox>(window, "_title").Text = "尚未保存的标题";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            window.Close();
+            Assert.True(window.IsVisible);
+            Assert.True(Field<Border>(window, "_discardBar").IsVisible);
+
+            Click(window, "放弃更改");
+            Assert.False(window.IsVisible);
+            Assert.Equal("原始备注", draft.Description);
+            Assert.Equal("整理本周会议记录", draft.Title);
+        }
+        finally { if (window.IsVisible) window.Close(); }
+    }
+
     private static void ClickControl(Window window, Control control)
     {
         var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
@@ -590,4 +774,50 @@ public sealed class UnifiedItemWorkflowTests
             Key = key,
             KeyModifiers = modifiers,
         });
+
+    private sealed class TempTodoStorage : IDisposable
+    {
+        private readonly string _path;
+
+        public StorageServices Store { get; }
+        public Account Account { get; }
+        public CalendarInfo List { get; }
+
+        private TempTodoStorage(string path, StorageServices store, Account account, CalendarInfo list)
+        {
+            _path = path;
+            Store = store;
+            Account = account;
+            List = list;
+        }
+
+        public static async Task<TempTodoStorage> CreateAsync(CancellationToken ct)
+        {
+            var directory = Path.Combine(Environment.CurrentDirectory, ".build");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, $"unified-todo-{Guid.NewGuid():N}.db");
+            var db = new CalDeskDatabase(path);
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { ServerUrl = "https://example.test", Username = "a", CredentialTarget = "a" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var list = new CalendarInfo
+            {
+                AccountId = account.Id,
+                RemoteUrl = "https://example.test/tasks/",
+                DisplayName = "工作待办",
+            };
+            await store.Todos.CacheListAsync(list, ct);
+            return new TempTodoStorage(path, store, account, list);
+        }
+
+        public void Dispose()
+        {
+            using var pool = new SqliteConnection(CalDeskDatabase.GetConnectionString(_path));
+            SqliteConnection.ClearPool(pool);
+            File.Delete(_path);
+            File.Delete(_path + "-wal");
+            File.Delete(_path + "-shm");
+        }
+    }
 }

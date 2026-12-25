@@ -1,3 +1,4 @@
+using CalDesk.App.Models;
 using CalDesk.App.Services;
 using CalDesk.Core.Models;
 using CalDesk.Core.Services;
@@ -105,6 +106,201 @@ public sealed class CollectionManagementHooksTests
         }
     }
 
+    [Fact]
+    public async Task DeleteCalendar_PreservesDraftCreatedDuringRemoteDeleteAndReportsDistinctWarning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://dav.example/u/work/",
+                DisplayName = "Work",
+                IsSelected = true,
+            };
+            await store.Calendars.UpsertAsync(calendar, ct);
+
+            var fake = new FakeCollectionClient
+            {
+                OnDelete = async (_, token) =>
+                {
+                    await store.Events.UpsertAsync(new CalendarEvent
+                    {
+                        Id = Guid.NewGuid(),
+                        CalendarId = calendar.Id,
+                        Uid = "evt-during-delete",
+                        Summary = "Draft created while waiting",
+                        StartUtc = DateTimeOffset.UtcNow,
+                        EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                        SyncStatus = SyncStatus.NewLocal,
+                        UpdatedAt = DateTimeOffset.UtcNow,
+                    }, token);
+                },
+            };
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake));
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => hooks.DeleteCalendarAsync(calendar.Id, ct));
+            Assert.Contains("服务器已删除该日历", ex.Message);
+            Assert.Contains("已保留本地数据", ex.Message);
+            Assert.Contains("未上传", ex.Message);
+            Assert.DoesNotContain("删除失败", ex.Message);
+            Assert.Equal(1, fake.DeleteCalls);
+
+            var stored = await store.Calendars.GetAsync(calendar.Id, ct);
+            Assert.NotNull(stored);
+            Assert.True(stored.IsMissingOnServer);
+            var summary = await ((CalendarRepository)store.Calendars).GetCalendarSafetySummaryAsync(calendar.Id, ct);
+            Assert.NotNull(summary);
+            Assert.True(summary.PendingUploadCount >= 1);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteTodoList_PreservesDraftCreatedDuringRemoteDeleteAndReportsDistinctWarning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var list = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://dav.example/u/tasks/",
+                DisplayName = "Tasks",
+                IsSelected = true,
+            };
+            await store.Todos.CacheListAsync(list, ct);
+
+            var fake = new FakeCollectionClient
+            {
+                OnDelete = async (_, token) =>
+                {
+                    await store.Todos.SaveDraftAsync(account.Id, list.RemoteUrl, "/u/tasks/draft.ics",
+                        "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nSUMMARY:Draft\r\nEND:VTODO\r\nEND:VCALENDAR\r\n", 0, token);
+                },
+            };
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake));
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => hooks.DeleteTodoListAsync(account.Id, list.RemoteUrl, ct));
+            Assert.Contains("服务器已删除该待办清单", ex.Message);
+            Assert.Contains("已保留本地数据", ex.Message);
+            Assert.Contains("未上传", ex.Message);
+            Assert.Equal(1, fake.DeleteCalls);
+
+            var stored = Assert.Single(await store.Todos.GetListsAsync(account.Id, ct));
+            Assert.True(stored.IsMissingOnServer);
+            var summary = await ((TodoStore)store.Todos).GetListSafetySummaryAsync(account.Id, list.RemoteUrl, ct);
+            Assert.NotNull(summary);
+            Assert.Equal(1, summary.PendingUploadCount);
+            Assert.Single(await store.Todos.GetPendingAsync(account.Id, list.RemoteUrl, ct));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RefreshCollections_EmptyDiscoveryDoesNotMarkLiveCalendarMissing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Path.Combine(Path.GetTempPath(), "caldesk-hooks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var db = new CalDeskDatabase(Path.Combine(tempDir, "caldesk.db"));
+            await db.InitializeAsync(ct);
+            var store = new StorageServices(db);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
+            await store.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://dav.example/u/work/",
+                DisplayName = "Work",
+                IsSelected = true,
+            };
+            await store.Calendars.UpsertAsync(calendar, ct);
+
+            var fake = new FakeCollectionClient { Discovered = [] };
+            var hooks = new CollectionManagementHooks(store, new FakeClientFactory(fake));
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => hooks.RefreshCollectionsAsync(account.Id, ct));
+            Assert.Contains("为避免误标为缺失", ex.Message);
+            var stored = await store.Calendars.GetAsync(calendar.Id, ct);
+            Assert.NotNull(stored);
+            Assert.False(stored.IsMissingOnServer);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CalendarDiscoveryMerge_EmptyDiscoveryKeepsLiveCalendarsOnline()
+    {
+        var accountId = Guid.NewGuid();
+        var calendar = new CalendarInfo
+        {
+            Id = Guid.NewGuid(),
+            AccountId = accountId,
+            RemoteUrl = "https://dav.example/u/work/",
+            DisplayName = "Work",
+        };
+
+        var merged = CalendarDiscovery.Merge(accountId, [calendar], []);
+
+        var only = Assert.Single(merged);
+        Assert.Same(calendar, only);
+        Assert.False(only.IsMissingOnServer);
+    }
+
+    [Fact]
+    public void RemoveTodoPreferenceReferences_RemovingLastVisibleListKeepsEmptyVisibilityList()
+    {
+        var accountId = Guid.NewGuid();
+        var gone = "https://dav.example/u/gone/";
+        var hidden = "https://dav.example/u/hidden/";
+        var settings = new AppSettings
+        {
+            TodoPreferences =
+            {
+                [accountId] = new TodoPreferences { VisibleLists = [gone] },
+            },
+        };
+
+        Assert.True(CollectionManagementHooks.RemoveTodoPreferenceReferences(settings, accountId, gone));
+
+        var preferences = settings.TodoPreferences[accountId];
+        Assert.NotNull(preferences.VisibleLists);
+        Assert.Empty(preferences.VisibleLists);
+        var hiddenList = new CalendarInfo { AccountId = accountId, RemoteUrl = hidden, DisplayName = "Hidden" };
+        Assert.False(TodoPreferenceService.IsVisible(preferences, hiddenList));
+        Assert.Empty(TodoPreferenceService.ArrangeVisible(preferences, [hiddenList]));
+    }
+
     private sealed class FakeClientFactory(FakeCollectionClient client) : ICalDavClientFactory
     {
         public FakeCollectionClient Client { get; } = client;
@@ -115,6 +311,8 @@ public sealed class CollectionManagementHooksTests
     private sealed class FakeCollectionClient : ICalDavClient, ICalDavCollectionClient
     {
         public int DeleteCalls { get; private set; }
+        public Func<CalendarInfo, CancellationToken, Task>? OnDelete { get; init; }
+        public IReadOnlyList<CalendarInfo> Discovered { get; init; } = [];
         public Account Account { get; } = new() { Id = Guid.NewGuid(), ServerUrl = "https://dav.example/", Username = "u", CredentialTarget = "t" };
 
         public Task<Uri?> DiscoverHomeSetAsync(CancellationToken ct = default) => Task.FromResult<Uri?>(new Uri("https://dav.example/u/"));
@@ -141,14 +339,15 @@ public sealed class CollectionManagementHooksTests
                 Ctag = collection.Ctag,
             });
 
-        public Task DeleteCollectionAsync(CalendarInfo collection, CancellationToken ct = default)
+        public async Task DeleteCollectionAsync(CalendarInfo collection, CancellationToken ct = default)
         {
             DeleteCalls++;
-            return Task.CompletedTask;
+            if (OnDelete is not null)
+                await OnDelete(collection, ct);
         }
 
         public Task<IReadOnlyList<CalendarInfo>> DiscoverCalendarsAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<CalendarInfo>>([]);
+            Task.FromResult(Discovered);
         public Task<CalendarQueryResult> QueryEventsAsync(CalendarInfo calendar, DateTimeOffset startUtc, DateTimeOffset endUtc, CancellationToken ct = default) =>
             throw new NotSupportedException();
         public Task<PutResult> PutEventAsync(CalendarInfo calendar, CalendarEvent evt, string? ifMatchEtag, CancellationToken ct = default) =>

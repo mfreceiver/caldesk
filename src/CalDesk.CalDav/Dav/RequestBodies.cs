@@ -139,28 +139,28 @@ public static class RequestBodies
         return XmlDeclaration + root.ToString(SaveOptions.DisableFormatting);
     }
 
-    /// <summary>Local property names that a <see cref="PropPatch"/> body asks the server to process.</summary>
-    public static IReadOnlyList<string> PropPatchPropertyNames(CollectionUpdateRequest request)
+    /// <summary>Fully qualified property names that a <see cref="PropPatch"/> body asks the server to process.</summary>
+    public static IReadOnlyList<XName> PropPatchPropertyNames(CollectionUpdateRequest request)
     {
         if (request is null)
         {
             throw Invalid("Collection update request is required.");
         }
 
-        var names = new List<string>(3);
+        var names = new List<XName>(3);
         if (request.DisplayName is not null)
         {
-            names.Add("displayname");
+            names.Add(Dav + "displayname");
         }
 
         if (request.ColorHex is not null)
         {
-            names.Add("calendar-color");
+            names.Add(AppleIcal + "calendar-color");
         }
 
         if (request.Description is not null)
         {
-            names.Add("calendar-description");
+            names.Add(CalDav + "calendar-description");
         }
 
         return names;

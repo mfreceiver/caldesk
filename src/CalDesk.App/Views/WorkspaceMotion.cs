@@ -17,12 +17,13 @@ internal sealed class MotionPlayer
 {
     private readonly Control _target;
     private readonly DispatcherTimer _timer;
-    private CancellationTokenSource? _animation;
     private long _startedAt;
     private double _durationMs;
     private double _baseOpacity = 1;
     private ITransform? _baseTransform;
     private TranslateTransform? _translate;
+    private double _baseX;
+    private double _baseY;
     private double _fromOpacity;
     private double _fromX;
     private double _fromY;
@@ -61,15 +62,19 @@ internal sealed class MotionPlayer
         _baseTransform = _target.RenderTransform;
         _ownsTransform = _baseTransform is not TranslateTransform;
         if (_baseTransform is TranslateTransform existing)
+        {
             _translate = existing;
+            _baseX = existing.X;
+            _baseY = existing.Y;
+        }
         else
         {
             _translate = new TranslateTransform();
+            _baseX = 0;
+            _baseY = 0;
             _target.RenderTransform = _translate;
         }
 
-        CancelToken();
-        _animation = new CancellationTokenSource();
         _durationMs = Math.Clamp(durationMs, 80, 240);
         _fromOpacity = Math.Clamp(fromOpacity, 0, 1);
         _fromX = offsetX;
@@ -87,17 +92,9 @@ internal sealed class MotionPlayer
     internal void Cancel(bool reset)
     {
         _timer.Stop();
-        CancelToken();
         if (!IsAnimating) return;
         IsAnimating = false;
         if (reset) Restore();
-    }
-
-    private void CancelToken()
-    {
-        _animation?.Cancel();
-        _animation?.Dispose();
-        _animation = null;
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -110,7 +107,6 @@ internal sealed class MotionPlayer
             Restore();
             IsAnimating = false;
             _timer.Stop();
-            CancelToken();
             CompletedCount++;
             return;
         }
@@ -123,9 +119,10 @@ internal sealed class MotionPlayer
         var eased = 1 - Math.Pow(1 - t, 3);
         _target.Opacity = _fromOpacity + (_baseOpacity - _fromOpacity) * eased;
         if (_translate != null)
-            _translate.X = _fromX * (1 - eased);
-        if (_translate != null)
-            _translate.Y = _fromY * (1 - eased);
+        {
+            _translate.X = _baseX + _fromX * (1 - eased);
+            _translate.Y = _baseY + _fromY * (1 - eased);
+        }
     }
 
     private void Restore()
@@ -133,14 +130,16 @@ internal sealed class MotionPlayer
         _target.Opacity = _baseOpacity;
         if (_translate != null)
         {
-            _translate.X = 0;
-            _translate.Y = 0;
+            _translate.X = _baseX;
+            _translate.Y = _baseY;
         }
         if (_ownsTransform && ReferenceEquals(_target.RenderTransform, _translate))
             _target.RenderTransform = _baseTransform;
         _ownsTransform = false;
         _translate = null;
         _baseTransform = null;
+        _baseX = 0;
+        _baseY = 0;
     }
 
     internal void DisposePlayer()

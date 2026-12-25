@@ -156,17 +156,34 @@ public sealed class TodoSession(Func<CancellationToken, Task<CalDavClient?>> con
         _changed?.Invoke();
     }
 
-    public async Task CreateAsync(CalendarInfo list, string title, DateOnly? due, CancellationToken ct)
+    public async Task CreateAsync(CalendarInfo list, string title, DateOnly? due, CancellationToken ct,
+        string? description = null)
     {
-        if (_store == null) { await Client.CreateTodoAsync(list, title, due, ct); return; }
+        if (_store == null)
+        {
+            if (string.IsNullOrWhiteSpace(description)) { await Client.CreateTodoAsync(list, title, due, ct); return; }
+            var onlineDraft = WithDescription(Client.CreateTodoDraft(list, title, due), title, description);
+            await Client.UploadTodoAsync(list, onlineDraft, true, ct);
+            return;
+        }
         var account = await _account!(ct);
         if (account == null || account.Id != list.AccountId || list.IsReadOnly) throw new InvalidOperationException();
         using var http = new HttpClient();
         await using var client = new CalDavClient(account, http, new Uri(list.RemoteUrl));
         var draft = client.CreateTodoDraft(list, title, due);
+        if (!string.IsNullOrWhiteSpace(description))
+            draft = WithDescription(draft, title, description);
         await _store.SaveDraftAsync(account.Id, list.RemoteUrl, draft.Href, draft.ICalendarData, 0, ct);
         try { _changed?.Invoke(); }
         catch (Exception ex) { Diagnostics.StartupLog.Log(ex, "Task saved but notification failed"); }
+    }
+
+    private static RemoteEventEntry WithDescription(RemoteEventEntry draft, string title, string description)
+    {
+        // Reuse the RFC 5545 escaping/folding update path while preserving the generated UID and href.
+        var item = TodoItem.ParseLocal(draft, true);
+        var updated = item.Update(title.Trim(), description, null, false);
+        return draft with { ICalendarData = updated };
     }
 
     public static string ErrorMessage(Exception error) => error switch

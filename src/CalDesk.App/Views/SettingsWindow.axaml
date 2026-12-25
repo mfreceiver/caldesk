@@ -5,6 +5,7 @@
         xmlns:m="using:CalDesk.App.Models"
         xmlns:core="using:CalDesk.Core.Services"
         xmlns:models="using:CalDesk.Core.Models"
+        xmlns:conv="using:Avalonia.Data.Converters"
         x:DataType="vm:SettingsViewModel"
         Title="设置" Width="680" SizeToContent="Height" CanResize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
@@ -451,13 +452,27 @@
                                                                     Padding="8,3" Foreground="{DynamicResource AccentTextBrush}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).BeginRenameCalendarCommand}"
                                                                     CommandParameter="{Binding}"
-                                                                    IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections}" />
+                                                                    IsEnabled="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanEdit}">
+                                                                <Button.IsVisible>
+                                                                    <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+                                                                        <Binding Path="$parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections" />
+                                                                        <Binding Path="CanEditRemote" />
+                                                                    </MultiBinding>
+                                                                </Button.IsVisible>
+                                                            </Button>
                                                             <Button Content="删除" Theme="{StaticResource CardGhostButton}"
                                                                     Padding="8,3" Foreground="{DynamicResource DangerBrush}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).DeleteCalendarCommand}"
                                                                     CommandParameter="{Binding}"
-                                                                    IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections}"
-                                                                    ToolTip.Tip="从服务器删除该日历及其事项" />
+                                                                    IsEnabled="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanEdit}"
+                                                                    ToolTip.Tip="从服务器删除该日历及其事项">
+                                                                <Button.IsVisible>
+                                                                    <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+                                                                        <Binding Path="$parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections" />
+                                                                        <Binding Path="CanEditRemote" />
+                                                                    </MultiBinding>
+                                                                </Button.IsVisible>
+                                                            </Button>
                                                             <Button Content="移除缺失" Theme="{StaticResource CardButton}" Padding="9,3"
                                                                     ToolTip.Tip="该日历在服务器上已不存在。确认后保存时会从本机移除它的事项和未上传改动。"
                                                                     IsVisible="{Binding IsMissingOnServer}"
@@ -596,13 +611,27 @@
                                                                     Padding="8,3" Foreground="{DynamicResource AccentTextBrush}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).BeginRenameTodoListCommand}"
                                                                     CommandParameter="{Binding}"
-                                                                    IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections}" />
+                                                                    IsEnabled="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanEdit}">
+                                                                <Button.IsVisible>
+                                                                    <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+                                                                        <Binding Path="$parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections" />
+                                                                        <Binding Path="CanEditRemote" />
+                                                                    </MultiBinding>
+                                                                </Button.IsVisible>
+                                                            </Button>
                                                             <Button Content="删除" Theme="{StaticResource CardGhostButton}"
                                                                     Padding="8,3" Foreground="{DynamicResource DangerBrush}"
                                                                     Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).DeleteTodoListCommand}"
                                                                     CommandParameter="{Binding}"
-                                                                    IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections}"
-                                                                    ToolTip.Tip="从服务器删除该待办清单及其待办" />
+                                                                    IsEnabled="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).CanEdit}"
+                                                                    ToolTip.Tip="从服务器删除该待办清单及其待办">
+                                                                <Button.IsVisible>
+                                                                    <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+                                                                        <Binding Path="$parent[Window].((vm:SettingsViewModel)DataContext).CanManageRemoteCollections" />
+                                                                        <Binding Path="CanEditRemote" />
+                                                                    </MultiBinding>
+                                                                </Button.IsVisible>
+                                                            </Button>
                                                             <Button Content="移除本地" Theme="{StaticResource CardButton}" Padding="9,3"
                                                                     ToolTip.Tip="确认后保存时会从本机移除该缺失清单的显示与偏好设置。"
                                                                     IsVisible="{Binding IsMissingOnServer}"
