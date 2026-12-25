@@ -1445,6 +1445,44 @@ public sealed class SettingsCollectionUiTests
         }
     }
 
+    [Fact]
+    public async Task FailedColorPush_RefreshThenRevertToOriginal_WritesOriginalColorBackToSqlite()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var hooks = new RecordingHooks();
+            var vm = NewViewModel(fixture, directory, (_, _) => true, hooks);
+            await vm.InitializeAsync();
+            var row = vm.CalendarRows.First(c => !c.IsReadOnly && !c.IsMissingOnServer);
+            var originalColor = row.Color;
+            var newColor = CalendarPalette.Presets.First(c => !string.Equals(c, originalColor, StringComparison.OrdinalIgnoreCase));
+
+            var ct = TestContext.Current.CancellationToken;
+            hooks.FailCalendarColorIds.Add(row.Id);
+            row.Color = newColor;
+            await vm.SaveCommand.ExecuteAsync(null);
+            Assert.Equal(newColor, (await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct))?.Color);
+
+            await vm.RefreshCollectionsCommand.ExecuteAsync(null);
+            Assert.Equal(newColor, row.Color);
+
+            row.Color = originalColor;
+            hooks.FailCalendarColorIds.Clear();
+            await vm.SaveCommand.ExecuteAsync(null);
+
+            var persisted = await fixture.Harness.Store.Calendars.GetAsync(row.Id, ct);
+            Assert.NotNull(persisted);
+            Assert.Equal(originalColor, persisted.Color);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static void Click(TopLevel window, Control control)
     {
         var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);

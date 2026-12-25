@@ -219,6 +219,25 @@ public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectio
     }
 
     public Task RemoveMissingCalendarAsync(Guid calendarId, bool allowDiscardPending = false, CancellationToken ct = default) =>
+        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending, expectedPendingUploadCount: null, expectedConflictCount: null, ct);
+
+    /// <summary>
+    /// Removes a missing calendar only when the pending-upload and conflict counts seen inside the
+    /// write transaction still match the exact counts confirmed by the user.
+    /// </summary>
+    public Task RemoveMissingCalendarAsync(
+        Guid calendarId,
+        int expectedPendingUploadCount,
+        int expectedConflictCount,
+        CancellationToken ct = default) =>
+        RemoveMissingCalendarCoreAsync(calendarId, allowDiscardPending: true, expectedPendingUploadCount, expectedConflictCount, ct);
+
+    private Task RemoveMissingCalendarCoreAsync(
+        Guid calendarId,
+        bool allowDiscardPending,
+        int? expectedPendingUploadCount,
+        int? expectedConflictCount,
+        CancellationToken ct) =>
         _db.RunInTransactionAsync(async () =>
         {
             var summary = await GetCalendarSafetySummaryAsync(calendarId, ct);
@@ -226,10 +245,22 @@ public sealed class CalendarRepository : ICalendarRepository, ICalendarCollectio
                 throw new CollectionOperationException("Calendar was not found in local storage.", CollectionOperationError.NotFound);
             if (!summary.IsMissingOnServer)
                 throw new CollectionOperationException("Refusing to remove a calendar that is still present on the server.", CollectionOperationError.SafetyBlocked);
-            if (summary.HasPendingChanges && !allowDiscardPending)
+            if (expectedPendingUploadCount is not null && expectedConflictCount is not null)
+            {
+                if (summary.PendingUploadCount != expectedPendingUploadCount.Value
+                    || summary.ConflictCount != expectedConflictCount.Value)
+                {
+                    throw new CollectionOperationException(
+                        $"Calendar pending changes changed (pending={summary.PendingUploadCount}, conflicts={summary.ConflictCount}); re-confirm before removing it.",
+                        CollectionOperationError.SafetyBlocked);
+                }
+            }
+            else if (summary.HasPendingChanges && !allowDiscardPending)
+            {
                 throw new CollectionOperationException(
                     $"Calendar has {summary.PendingUploadCount} pending upload(s) and {summary.ConflictCount} conflict(s); confirm discarding local changes before removing it.",
                     CollectionOperationError.SafetyBlocked);
+            }
 
             await using var lease = await _db.LeaseCommandAsync();
             await using (var cmd = lease.CreateCommand())

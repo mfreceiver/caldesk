@@ -34,6 +34,69 @@ public sealed class CollectionDeleteConcurrencyTests
     }
 
     [Fact]
+    public async Task RemoveMissingCalendar_RefusesWhenPendingCountChangesBetweenConfirmAndTransaction()
+    {
+        var ct = CancellationToken.None;
+        var directory = Path.Combine(Environment.CurrentDirectory, ".build", "delete-expected-count", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var dbPath = Path.Combine(directory, "cache.db");
+            var db1 = new CalDeskDatabase(dbPath);
+            await db1.InitializeAsync(ct);
+            var storage1 = new StorageServices(db1);
+            var account = new Account { Id = Guid.NewGuid(), DisplayName = "Test", ServerUrl = "https://example.test/", Username = "u", CredentialTarget = "t" };
+            await storage1.Accounts.UpsertAsync(account, ct);
+            var calendar = new CalendarInfo
+            {
+                Id = Guid.NewGuid(),
+                AccountId = account.Id,
+                RemoteUrl = "https://example.test/home/missing/",
+                DisplayName = "Missing",
+                IsMissingOnServer = true,
+            };
+            await storage1.Calendars.UpsertAsync(calendar, ct);
+            await storage1.Events.UpsertAsync(new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = calendar.Id,
+                Uid = "evt-1",
+                Summary = "Pending 1",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            }, ct);
+
+            // Second SQLite connection commits a second pending upload right before the delete transaction acquires the write lock.
+            var db2 = new CalDeskDatabase(dbPath);
+            await db2.InitializeAsync(ct);
+            var storage2 = new StorageServices(db2);
+            await storage2.Events.UpsertAsync(new CalendarEvent
+            {
+                Id = Guid.NewGuid(),
+                CalendarId = calendar.Id,
+                Uid = "evt-2",
+                Summary = "Pending 2",
+                StartUtc = DateTimeOffset.UtcNow,
+                EndUtc = DateTimeOffset.UtcNow.AddHours(1),
+                SyncStatus = SyncStatus.NewLocal,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            }, ct);
+
+            var repository = new CalendarRepository(db1);
+            var ex = await Assert.ThrowsAsync<CollectionOperationException>(() =>
+                repository.RemoveMissingCalendarAsync(calendar.Id, expectedPendingUploadCount: 1, expectedConflictCount: 0, ct));
+            Assert.Equal(CollectionOperationError.SafetyBlocked, ex.Error);
+            Assert.NotNull(await storage1.Calendars.GetAsync(calendar.Id, ct));
+            var summary = await repository.GetCalendarSafetySummaryAsync(calendar.Id, ct);
+            Assert.NotNull(summary);
+            Assert.Equal(2, summary.PendingUploadCount);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task CalendarTryFinalize_KeepsDraftAndMarksMissingWhenPendingAppeared()
     {
         var ct = CancellationToken.None;

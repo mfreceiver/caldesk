@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using CalDesk.App.Services;
 using CalDesk.CalDav;
 
@@ -16,6 +17,20 @@ public partial class App
     /// <summary>Publish cached tasks immediately, then synchronize and publish the updated cache.</summary>
     internal Task RefreshTodosAsync(CancellationToken ct) => RefreshTodosAsync(ct, localChange: false);
 
+    private void PublishTodoUiState(bool partial)
+    {
+        void Apply()
+        {
+            _windows?.SetSyncPartial(partial);
+            _windows?.Refresh();
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+            Apply();
+        else
+            Dispatcher.UIThread.Post(Apply);
+    }
+
     private async Task RefreshTodosAsync(CancellationToken ct, bool localChange)
     {
         var token = _todoShutdown.Token;
@@ -29,14 +44,12 @@ public partial class App
                 {
                     _todoPartialAccount = null;
                     _todoPartial = false;
-                    _windows?.SetSyncPartial(false);
-                    _windows?.Refresh();
+                    PublishTodoUiState(false);
                     return;
                 }
                 if (await IsCurrentTodoAccountAsync(account.Id, token))
                 {
-                    _windows?.SetSyncPartial(_todoPartialAccount == account.Id && _todoPartial);
-                    _windows?.Refresh();
+                    PublishTodoUiState(_todoPartialAccount == account.Id && _todoPartial);
                 }
             }, async () =>
             {

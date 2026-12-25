@@ -60,6 +60,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly HashSet<string> _removedUrls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _removedTodoUrls = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, string?> _pendingCalendarColorSync = [];
+    private readonly HashSet<Guid> _revertedCalendarColorIds = [];
     private string? _inlineEditExitNotice;
     private Guid? _todoAccountId;
     private string? _originalTodoDefault;
@@ -425,9 +426,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (e.PropertyName == nameof(CalendarRow.Color) && sender is CalendarRow colorRow)
         {
             if (StringEquals(colorRow.Color, colorRow.Source.Color))
-                _pendingCalendarColorSync.Remove(colorRow.Id);
+            {
+                if (_pendingCalendarColorSync.Remove(colorRow.Id))
+                    _revertedCalendarColorIds.Add(colorRow.Id);
+            }
             else
+            {
                 _pendingCalendarColorSync[colorRow.Id] = colorRow.Color;
+                _revertedCalendarColorIds.Remove(colorRow.Id);
+            }
         }
         NotifyCollectionSummaries();
         UpdateDirty();
@@ -945,7 +952,17 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             try
             {
-                await manager.RemoveMissingCalendarAsync(id, allowDiscardPending: summary.HasPendingChanges);
+                if (summary.HasPendingChanges && manager is CalendarRepository repository)
+                {
+                    await repository.RemoveMissingCalendarAsync(
+                        id,
+                        expectedPendingUploadCount: summary.PendingUploadCount,
+                        expectedConflictCount: summary.ConflictCount);
+                }
+                else
+                {
+                    await manager.RemoveMissingCalendarAsync(id, allowDiscardPending: summary.HasPendingChanges);
+                }
             }
             catch (CollectionOperationException ex) when (ex.Error is CollectionOperationError.SafetyBlocked or CollectionOperationError.NotFound)
             {
@@ -955,7 +972,10 @@ public sealed partial class SettingsViewModel : ObservableObject
                     var latest = await manager.GetCalendarSafetySummaryAsync(id);
                     notices.Add(latest is null
                         ? $"日历『{name}』已不存在，未移除"
-                        : $"日历『{name}』移除被安全护栏阻止，已保留该日历");
+                        : latest.IsMissingOnServer && (latest.PendingUploadCount != summary.PendingUploadCount
+                            || latest.ConflictCount != summary.ConflictCount)
+                            ? $"日历『{name}』待处理改动已变化，请重新保存并确认"
+                            : $"日历『{name}』移除被安全护栏阻止，已保留该日历");
                     if (latest is not null && stored.TryGetValue(id, out var currentInfo))
                         _removedUrls.Remove(CalendarDiscovery.CalendarUrlKey(currentInfo.RemoteUrl));
                 }
@@ -1762,9 +1782,13 @@ public sealed partial class SettingsViewModel : ObservableObject
                 continue;
             }
 
-            if (row.HasChanges)
+            var revertedColor = _revertedCalendarColorIds.Remove(row.Id);
+            if (row.HasChanges || revertedColor)
             {
-                await _store.Calendars.UpsertAsync(row.ToCalendarInfo(cur));
+                var updated = row.ToCalendarInfo(cur);
+                if (revertedColor)
+                    updated.Color = row.Color;
+                await _store.Calendars.UpsertAsync(updated);
             }
         }
     }
