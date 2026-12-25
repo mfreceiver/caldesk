@@ -1555,6 +1555,34 @@ public sealed class SettingsCollectionUiTests
         }
     }
 
+    [Fact]
+    public async Task ColorChangeBeforeSave_RevertToOriginal_IsCleanAndClosesWithoutPrompt()
+    {
+        using var fixture = new CalendarViewFixture();
+        await SeedTodoListsAsync(fixture);
+        var directory = NewSettingsDirectory();
+        try
+        {
+            var confirmCalls = 0;
+            var vm = NewViewModel(fixture, directory, (_, _) => { confirmCalls++; return false; });
+            await vm.InitializeAsync();
+            var row = vm.CalendarRows.First(c => !c.IsReadOnly && !c.IsMissingOnServer);
+            var originalColor = row.Color;
+            var newColor = CalendarPalette.Presets.First(c => !string.Equals(c, originalColor, StringComparison.OrdinalIgnoreCase));
+
+            row.Color = newColor;
+            Assert.True(vm.IsDirty);
+            row.Color = originalColor;
+            Assert.False(vm.IsDirty);
+            Assert.True(vm.ConfirmDiscardChanges());
+            Assert.Equal(0, confirmCalls);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static void Click(TopLevel window, Control control)
     {
         var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);

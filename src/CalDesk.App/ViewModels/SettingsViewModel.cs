@@ -60,6 +60,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly HashSet<string> _removedUrls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _removedTodoUrls = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, string?> _pendingCalendarColorSync = [];
+    private readonly HashSet<Guid> _persistedPendingColorIds = [];
     private readonly HashSet<Guid> _revertedCalendarColorIds = [];
     private string? _inlineEditExitNotice;
     private Guid? _todoAccountId;
@@ -428,7 +429,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (StringEquals(colorRow.Color, colorRow.Source.Color))
             {
-                if (_pendingCalendarColorSync.Remove(colorRow.Id))
+                if (_pendingCalendarColorSync.Remove(colorRow.Id) && _persistedPendingColorIds.Contains(colorRow.Id))
                     _revertedCalendarColorIds.Add(colorRow.Id);
             }
             else
@@ -784,7 +785,10 @@ public sealed partial class SettingsViewModel : ObservableObject
                 await CollectionHooks.SetCalendarColorAsync(id, targetColor);
                 _pendingCalendarColorSync.Remove(id);
                 if (StringEquals(row.Color, targetColor))
+                {
                     row.MarkColorSynced();
+                    _persistedPendingColorIds.Remove(row.Id);
+                }
             }
             catch (Exception ex)
             {
@@ -842,6 +846,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 .ToHashSet(StringComparer.Ordinal);
         var notices = await ProcessStagedCalendarRemovalsAsync(onlineUrlKeys);
         IReadOnlyList<Guid> committedRevertedColors = [];
+        IReadOnlyList<Guid> committedPendingColors = [];
         await _store.RunInTransactionAsync(async () =>
         {
             if (replacedId is { } oldId)
@@ -864,12 +869,17 @@ public sealed partial class SettingsViewModel : ObservableObject
                     await _store.Calendars.UpsertAsync(item);
             }
 
-            committedRevertedColors = await SaveCalendarRowsAsync();
+            (committedRevertedColors, committedPendingColors) = await SaveCalendarRowsAsync();
             if (account is not null && password.Length > 0)
                 await _credentials.SetPasswordAsync(account.CredentialTarget, password);
         });
+        foreach (var id in committedPendingColors)
+            _persistedPendingColorIds.Add(id);
         foreach (var id in committedRevertedColors)
+        {
             _revertedCalendarColorIds.Remove(id);
+            _persistedPendingColorIds.Remove(id);
+        }
         _removedUrls.Clear();
         return notices;
     }
@@ -1784,9 +1794,10 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <summary>Diff CalendarRows against stored calendars and upsert changed IsSelected/Color.
     /// Local DB only — does not call <see cref="SyncRunner"/>.</summary>
-    private async Task<IReadOnlyList<Guid>> SaveCalendarRowsAsync()
+    private async Task<(IReadOnlyList<Guid> RevertedColors, IReadOnlyList<Guid> PendingColors)> SaveCalendarRowsAsync()
     {
         var committedReverts = new List<Guid>();
+        var committedPendings = new List<Guid>();
         var stored = (await _store.Calendars.GetAllAsync()).ToDictionary(c => c.Id);
         foreach (var row in CalendarRows)
         {
@@ -1798,16 +1809,21 @@ public sealed partial class SettingsViewModel : ObservableObject
             var revertedColor = _revertedCalendarColorIds.Contains(row.Id);
             if (row.HasChanges || revertedColor)
             {
+                var colorChanged = !StringEquals(cur.Color, row.Color);
                 var updated = row.ToCalendarInfo(cur);
                 if (revertedColor)
                 {
                     updated.Color = row.Color;
                     committedReverts.Add(row.Id);
                 }
+                else if (_pendingCalendarColorSync.ContainsKey(row.Id) && colorChanged)
+                {
+                    committedPendings.Add(row.Id);
+                }
                 await _store.Calendars.UpsertAsync(updated);
             }
         }
-        return committedReverts;
+        return (committedReverts, committedPendings);
     }
 
     private static bool StringEquals(string? a, string? b)
