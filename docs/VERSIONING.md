@@ -22,7 +22,7 @@ tag 部分自然就是该 tag 名。**人不需要、也不应该手写版本号
 
 | 场景 | 做法 | 产物版本 |
 |---|---|---|
-| **里程碑发版**（新 semver） | `./scripts/release.sh <patch\|minor\|major>`：完整运行 `scripts/check.sh` 门禁 → 推算下一 tag → 生成 changelog → 打 annotated tag → 打印 push + 发布命令。随后任一平台执行 `./scripts/publish.sh -Version <tag>`（或 `publish.ps1 -Version <tag>`）。 | `InformationalVersion = <tag>`（干净） |
+| **里程碑发版**（新 semver） | `./scripts/release.sh <patch\|minor\|major>`：完整运行 `scripts/check.sh` 门禁 → 推算下一 tag → 生成提交分组作为 tag 注释 → 打 annotated tag → 打印 push + 发布命令。随后任一平台执行 `./scripts/publish.sh -Version <tag>`（或 `publish.ps1 -Version <tag>`）。 | `InformationalVersion = <tag>`（干净） |
 | **同族小修复**（不加新 tag） | 修 bug → commit → 在 Windows 跑 `dotnet publish`（**不带** `-p:ReleaseVersion`）→ EXE 自带 `<tag>-<hash>`、`FileVersion` 更高，可覆盖升级。 | `InformationalVersion = <tag>-<hash>` |
 
 > 核心收益：**tag 后的小修无需 bump 新 semver**，重建即得一个可追溯、可升级的 EXE（版本自带 commit 锚点）。
@@ -53,3 +53,5 @@ var v = Assembly.GetExecutingAssembly()
 - **禁止复用已 push 的 tag**（`release.sh` 不会覆盖；误打则本地删重建，已 push 的不要强推，用下一 patch 修正）。
 - tag 必须打在 `main` 分支的提交上（`release.sh` 已强校验）。
 - 发布可在任一平台：`release.sh` 在 Linux 跑门禁 + 打 tag，随后 `./scripts/publish.sh -Version <tag>`（或 Windows 上 `publish.ps1 -Version <tag>`）出干净版本号的 EXE；两个脚本都要求 tag 在 HEAD 上。
+
+GitHub Release 正文另按 [发布说明规范](RELEASING.md#release-正文)编写，提交分组保留在 tag 注释中。

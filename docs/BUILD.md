@@ -11,6 +11,8 @@
 > ℹ 2026-12 起 `origin` 已统一迁移至 GitHub `mfreceiver/caldesk`（公开单线，提交/tag 须用 GitHub noreply 邮箱）；私人账号与构建机地址仍只放在 gitignored 的 `docs/LOCAL.md`。
 
 ### 一.1 Linux 验证流程（每次改动的门禁）
+
+统一质量门禁使用 `./scripts/check.sh`；以下命令可用于单独构建、测试和出包。
 ```bash
 export DOTNET_ROOT=$HOME/.dotnet; export PATH="$DOTNET_ROOT:$PATH"
 dotnet build CalDesk.slnx -c Debug --no-incremental   # Core/CalDav/Storage/App/两个测试项目，0 警告 0 错误
@@ -65,6 +67,6 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version <tag>
 
 ## 六、MVP 范围与已知限制
 - ✅ 多日历、周视图、月份视图、增删改、全天、基础重复显示、定时同步（退避重试与冲突处理）、托盘（显示／隐藏、新建、同步、同步状态与冲突、设置、关于、退出）、开机启动、无边框不透明窗口（普通/桌面/置顶）、位置锁定、每事项提醒。
-- ⏸/❌ 暂缓/放弃：复杂重复编辑器、本次及以后、多账户合并、WinUI Widgets、自然语言解析、WorkerW 严格嵌入、鼠标穿透、VTODO。
+- ⏸/❌ 暂缓/放弃：复杂重复编辑器、本次及以后、多账户合并、WinUI Widgets、自然语言解析、WorkerW 严格嵌入、鼠标穿透。
 - 同步冲突：本地与远端同时改动 → 标记「冲突」并保留本地草稿，由用户选择「采用服务器版本」或「用本地版本覆盖」，冲突未处理前不可再编辑，**绝不静默覆盖**。
 - 🟡 仍待完善：「未来七天」切换（`FR-201`）、单次例外 `EXDATE` 编辑界面（`FR-404`）、多显示器选择（`FR-605`）。

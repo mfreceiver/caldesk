@@ -33,6 +33,10 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Version <tag>   # 
 ```
 > `scripts/publish.ps1` = single-file + 去 pdb + framework-dependent，输出到 `release\`（gitignored）。
 
+### Release 正文
+
+annotated tag 的提交分组用于维护追溯；GitHub Release 正文由维护者根据该 tag 的实际变化编写，不直接粘贴提交清单。先写升级必做操作及数据影响，再用简短条目说明用户可见变化、适用范围和已知限制；列明 `CalDesk.exe` 的 Windows 11 x64、.NET Runtime 11 要求与 SHA256 校验入口。核对正文、tag、构建来源和附件一致后再发布。没有经过核实的内容或只有占位文字时，保留草稿并停止发布。历史 Release 不因此改写。
+
 ## 3. 公开镜像 → GitHub（干净单提交历史）
 **为什么不能直接推全历史**：历史里曾含私人 CalDAV 密码/URL（即使在私有 Gitea 也别推到公开）。
 GitHub 仓库 `mfreceiver/caldesk` 维护为**干净的单提交镜像**（一个 initial commit，无私人信息）。
