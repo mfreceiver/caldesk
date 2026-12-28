@@ -83,7 +83,14 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         if (_window.IsVisible) ClampLater();
     }
 
-    public void ToggleVisibility() { if (VisibleWindow != null) Hide(); else { _checkDate(); Show(); } }
+    public void RestoreIfHidden()
+    {
+        if (_disposed || VisibleWindow != null) return;
+        _checkDate();
+        Show();
+    }
+
+    public void ToggleVisibility() { if (VisibleWindow != null) Hide(); else RestoreIfHidden(); }
     public void OpenTasks(DateOnly? date) { if (VisibleWindow == null) Show(); _view.OpenTasks(date); }
     public Task ChangeDayAsync(DateOnly oldToday, DateOnly newToday) { Refresh(); return Task.CompletedTask; }
     public Task RefreshAsync() { Refresh(); return Task.CompletedTask; }

@@ -145,7 +145,9 @@ public sealed class WorkspaceWindowCoordinatorTests
         window.Close();
         Assert.Equal(0, exits);
         Assert.Null(coordinator.VisibleWindow);
-        coordinator.ToggleVisibility();
+        coordinator.RestoreIfHidden();
+        Assert.Same(window, coordinator.VisibleWindow);
+        coordinator.RestoreIfHidden();
         Assert.Same(window, coordinator.VisibleWindow);
         coordinator.AllowExit = true;
         window.Close();

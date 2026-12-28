@@ -39,11 +39,10 @@ public static partial class Program
                 return ExitFailure;
             }
 
-            // OnExplicitShutdown: closing a calendar window only hides it, leaving is an explicit
-            // decision (tray menu, lifecycle). The UI-thread hook is registered in App (§7.1).
-            return BuildAvaloniaApp<App>()
-                .UsePlatformDetect()
-                .StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
+            if (!OperatingSystem.IsWindows()) return ExitFailure;
+            // Create the signal before electing the owner so even a launch during startup is remembered.
+            using var restore = new EventWaitHandle(false, EventResetMode.AutoReset, "CalDesk.Restore", InstanceScope);
+            return RunSingleInstance("CalDesk.Desktop", restore, () => StartDesktop(args, restore));
         }
         catch (Exception ex)
         {
@@ -56,6 +55,32 @@ public static partial class Program
             AppDomain.CurrentDomain.UnhandledException -= LogUnhandledException;
             TaskScheduler.UnobservedTaskException -= LogUnobservedTask;
         }
+    }
+
+    private static NamedWaitHandleOptions InstanceScope => new() { CurrentUserOnly = true, CurrentSessionOnly = true };
+
+    internal static int RunSingleInstance(string name, EventWaitHandle restore, Func<int> startDesktop)
+    {
+        // The named handle lives for the entire desktop lifetime, including time hidden in the tray.
+        using var instance = new Mutex(false, name, InstanceScope, out bool createdNew);
+        if (!createdNew)
+        {
+            restore.Set();
+            StartupLog.Log("Main: CalDesk is already running in this session");
+            return 0;
+        }
+
+        return startDesktop();
+    }
+
+    private static int StartDesktop(string[] args, EventWaitHandle restore)
+    {
+        // OnExplicitShutdown: closing a calendar window only hides it, leaving is an explicit
+        // decision (tray menu, lifecycle). The UI-thread hook is registered in App (§7.1).
+        return BuildAvaloniaApp<App>()
+            .AfterSetup(builder => ((App)builder.Instance!).WatchRestoreRequests(restore))
+            .UsePlatformDetect()
+            .StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
     }
 
     /// <summary>

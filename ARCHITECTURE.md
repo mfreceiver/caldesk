@@ -103,3 +103,8 @@ QuickAddViewModel 先通过 TodoSession 读取账户的本地清单。缓存为�
 - `App/Services/CollectionManagementHooks.cs` 在 `App.Dialogs.cs` 将上述后端接入 `SettingsViewModel.ICollectionManagementHooks`，统一中文错误文案并拦截未上传/冲突/只读集合的远端删除。`CalendarDiscovery.ApplyPushedMetadata` 专门用于创建/推送成功后的权威回写（与发现阶段本地颜色优先区分）。
 - `App/Views/WorkspaceMotion.cs` 提供轻量可取消的 `Opacity` + `TranslateTransform` 过渡；`WorkspaceView` 增加 120ms 延迟无闪烁加载提示并保留未加载日期禁用写入不变量；`CalendarPane` / `AgendaPane` 增加快照跳过重复渲染、待办统计/筛选/分组折叠记忆与惰性右键菜单。
 - `QuickAddWindow` / `TodoEditorWindow` / `TodoConflictWindow` / `TodoSaveRecoveryWindow` 统一表单语言、色点标识、快捷日期/时长/提醒 chips、窗内错误横幅及非破坏性「待办 → 日程」桥接；`Themes/` 扩展不透明层级与语义色令牌、控件级轻量 `Transitions` 与可复用视觉原语（保持 R7 不透明原则）。
+
+### 2026-12-28 单实例启动
+
+- App 的 `Program.Main` 在更新交接和平台检查后、初始化 Avalonia 前检查单实例。每个用户在同一 Windows 会话内只运行一个桌面实例，隐藏到托盘时仍持有命名互斥体句柄。重复启动记录日志后正常退出，不进入数据库、同步、提醒或 UI 初始化。
+- 重复进程退出前触发同一用户、同一会话内的命名事件 `CalDesk.Restore`。主实例通过线程池等待该事件，转交 UI 线程调用 `WorkspaceWindowCoordinator.RestoreIfHidden`，只恢复隐藏或最小化的主窗口，退出时注销等待。

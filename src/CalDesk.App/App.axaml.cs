@@ -38,6 +38,16 @@ public partial class App : Application
     private DayChangeWatcher? _dayChangeWatcher;
     private IClassicDesktopStyleApplicationLifetime? _desktop;
     private bool _exiting;
+    private RegisteredWaitHandle? _restoreWait;
+
+    internal void WatchRestoreRequests(EventWaitHandle restore)
+    {
+        _restoreWait = ThreadPool.RegisterWaitForSingleObject(restore, (_, _) =>
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_exiting) _windows?.RestoreIfHidden();
+            }), null, Timeout.Infinite, executeOnlyOnce: false);
+    }
 
     private static string AppDataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CalDesk");
@@ -163,8 +173,7 @@ public partial class App : Application
 
         windows.HideOnClose = available;
         // A failed rebuild can leave both calendars hidden and the app unreachable.
-        if (!available && windows.VisibleWindow is null)
-            windows.ToggleVisibility();
+        if (!available) windows.RestoreIfHidden();
     }
 
     /// <summary>The one way out: lets the windows really close, then ends the lifetime. The cleanup
@@ -193,6 +202,7 @@ public partial class App : Application
             desktop.Exit -= OnDesktopExit;
 
         // Idempotent and in dependency order: stop what can still raise an event, then release.
+        _restoreWait?.Unregister(null);
         _todoShutdown.Cancel();
         _dayChangeWatcher?.Dispose();
         _reminders?.Dispose();
