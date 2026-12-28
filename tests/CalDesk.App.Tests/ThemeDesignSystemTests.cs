@@ -27,7 +27,7 @@ public sealed class ThemeDesignSystemTests
         "SurfaceBrush", "HeaderBrush", "ControlBgBrush", "SubtleSurfaceBrush", "SurfaceElevatedBrush",
         "ControlHoverBrush", "ControlPressedBrush", "WindowBorderBrush", "BorderBrush", "BorderHoverBrush",
         "AccentSoftBrush", "InfoSoftBrush", "DangerSoftBrush", "WarningSoftBrush", "SuccessSoftBrush",
-        "BadgeBgBrush",
+        "BadgeBgBrush", "OutsideMonthBrush",
     ];
 
     private static readonly string[] LegacyPaletteKeys =
@@ -59,7 +59,7 @@ public sealed class ThemeDesignSystemTests
         foreach (var key in new[]
                  {
                      "SubtleSurfaceBrush", "SurfaceElevatedBrush", "InfoSoftBrush", "DangerSoftBrush", "WarningSoftBrush",
-                     "SuccessBrush", "SuccessSoftBrush", "FocusRingBrush", "BadgeBgBrush", "BadgeForegroundBrush",
+                     "SuccessBrush", "SuccessSoftBrush", "FocusRingBrush", "BadgeBgBrush", "BadgeForegroundBrush", "OutsideMonthBrush",
                  })
             Assert.True(current.ContainsKey(key), $"Palette.{themeName} is missing design-system key {key}");
     }

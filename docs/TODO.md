@@ -45,6 +45,7 @@
 - 第 4 批开始时：确认「今天起 7 天」滚动周视的交互细节（第 2 节有 Astra 建议的默认方案）。
 - 补跑物理双屏和真人中文 IME 验收。
 - 托盘真机验收（第 1 节）：可自己做，也可交给 Windows 端 AI。
+- 目检 2026-12-28 的日期呈现改动（真机或 winbuild 截图）：展开月视图的农历列是否被「+N」挤压、今天整行强调与非当月底色的观感、翻页后无选日；收缩列表的「周X」与「今天」药丸；暗色主题同样看一遍。
 
 ## 待办互通
 
@@ -53,6 +54,8 @@
 ## 测试稳定性
 
 - [ ] 排查并行测试中 TodoStoreTests.FailedMergeDoesNotChangeCache 偶发 SQLite 连接已释放。
+- [ ] 两条与日期弹层无关、但依赖本机时区的旧测试在双时区跑 App 全套时会红（2026-12-28 第 5 轮验收时发现；这三处测试及其被测代码都不在工作区改动内，HEAD 上同样如此）：`TodoMoveTests.MovePreservesDueForm` 的 UTC 行在 `TZ=Pacific/Kiritimati`（UTC+14）失败、`TZID=Asia/Taipei` 行在 `TZ=Etc/GMT+12` 失败；`TimelineLayoutRegressionTests.OverlappingEvents_GetSeparateLanesAndRespectEndTime`（`CalendarPaneTests.cs`）在 `TZ=Etc/GMT+12` 失败，因为它把 10:00Z 的事件转成本地时间后跨到了前一天。需要决定：固定测试进程时区（如 `TZ=UTC`）还是把这三处改成与时区无关的构造。
+- [ ] 个别日期呈现测试仍有跨午夜的理论竞态（Sol 第 6 轮建议，不阻断）：`EveryCellShowsLunarLabelRightOfTheDayNumber` 已把测试侧的取时移出循环，但 `CalendarPane.Render` 内部另读一次 `DateTime.Today`，渲染与断言之间跨午夜会偶发失败。可给 `CalendarPane`/`AgendaPane` 加一个可注入的「今天」供测试固定日期，让渲染与断言共享同一值。
 
 ## 工作区整理
 

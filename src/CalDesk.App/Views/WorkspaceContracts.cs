@@ -5,8 +5,11 @@ namespace CalDesk.App.Views;
 
 internal enum WorkspaceMode { Month, Week, Day, List, Tasks }
 
-internal sealed record WorkspaceState(WorkspaceMode Mode, DateOnly Selected, DateOnly Start, DateOnly End,
-    bool Compact = false, bool Sidebar = false, bool IncludeEvents = true, bool IncludeTasks = true);
+/// <param name="Anchor">Day the period is built around: its month, week or the day itself.</param>
+/// <param name="Selected">Day the user picked. Paging to another month or week leaves it null until a
+/// day is chosen, so no day of the new period is highlighted by accident.</param>
+internal sealed record WorkspaceState(WorkspaceMode Mode, DateOnly Anchor, DateOnly Start, DateOnly End,
+    bool Compact = false, bool Sidebar = false, bool IncludeEvents = true, bool IncludeTasks = true, DateOnly? Selected = null);
 
 internal sealed record WorkspaceTask(CalendarInfo List, TodoRow Row, DateOnly? Day);
 

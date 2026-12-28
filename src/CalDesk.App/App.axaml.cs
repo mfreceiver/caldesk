@@ -115,9 +115,10 @@ public partial class App : Application
                 () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"))
             { MoveEvent = MoveWorkspaceEvent, CopyEvent = CopyWorkspaceEvent };
             var workspace = new WorkspaceView(reader, actions);
+            // Ctrl+N in the window goes through the workspace so it defaults to the same day as its 新建日程 button.
             _windows = new WorkspaceWindowCoordinator(_settingsSvc, workspace, () => _dayChangeWatcher?.CheckNow(),
                 OpenSyncStatus,
-                () => OpenNewEvent(null), OpenNewTodo,
+                workspace.AddEvent, OpenNewTodo,
                 () => _ = StartupLog.ObserveAsync(_sync.RunManualAsync(), "Manual sync"));
             _windows.SetSyncStatus(_sync.StatusText);
             _sync.PropertyChanged += (_, e) =>

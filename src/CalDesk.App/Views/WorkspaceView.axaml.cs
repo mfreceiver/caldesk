@@ -62,20 +62,21 @@ internal sealed partial class WorkspaceView : UserControl
         Next.Click += (_, _) => Move(1);
         Today.Click += (_, _) => Select(LocalToday);
         DateLabel.Click += (_, _) => Pick();
-        CompactAdd.Click += (_, _) => actions.AddEvent(State.Selected);
-        NewEvent.Click += (_, _) => actions.AddEvent(State.Selected);
+        CompactAdd.Click += (_, _) => AddEvent();
+        NewEvent.Click += (_, _) => AddEvent();
         NewTodo.Click += (_, _) => actions.AddTodo(null);
         foreach (var (mode, label) in new[] { (WorkspaceMode.Month, "月"), (WorkspaceMode.Week, "周"),
             (WorkspaceMode.Day, "日"), (WorkspaceMode.List, "列表") })
         {
-            var button = Nav(label, () => Show(mode, State.Selected));
+            var button = Nav(label, () => Show(mode, State.Anchor));
             button.Tag = mode;
             AutomationProperties.SetAutomationId(button, "Workspace" + mode);
             Modes.Children.Add(button);
         }
         foreach (var (n, label) in new[] { (1, "当天"), (3, "近3天"), (7, "近7天") })
         {
-            var button = Nav(label, () => Show(WorkspaceMode.List, n == 1 ? State.Selected : LocalToday, n));
+            // "当天" means the picked day when there is one, otherwise the day the list is on.
+            var button = Nav(label, () => Show(WorkspaceMode.List, n == 1 ? State.Selected ?? State.Anchor : LocalToday, n));
             button.Tag = n;
             if (n == 1) AutomationProperties.SetAutomationId(button, "WorkspaceQuickToday");
             Quick.Children.Add(button);
@@ -130,8 +131,17 @@ internal sealed partial class WorkspaceView : UserControl
 
     private void Move(int delta) { _nav.Move(delta); Refresh(); }
     private void Select(DateOnly date) { _nav.Select(date); Refresh(); }
-    private void Show(WorkspaceMode mode, DateOnly date, int days = 14) { _nav.Show(mode, date, days); Refresh(); }
+    /// <summary>Internal so tests can place the list on fixed dates; every user entry goes through the same call.</summary>
+    internal void Show(WorkspaceMode mode, DateOnly date, int days = 14) { _nav.Show(mode, date, days); Refresh(); }
+    private void ShowMonth(int year, int month) { _nav.ShowMonth(year, month); Refresh(); }
     private void MonthList(DateOnly date) => Show(WorkspaceMode.List, date.AddDays(1 - date.Day), DateTime.DaysInMonth(date.Year, date.Month));
+
+    /// <summary>
+    /// The one entry for "新建日程": the toolbar buttons and the window's Ctrl+N shortcut (wired by App
+    /// to this method) both default to the same day, picked or not.
+    /// </summary>
+    internal void AddEvent() => _actions.AddEvent(_nav.DefaultDate);
+    internal DateOnly DefaultDate => _nav.DefaultDate;
 
     private void Range(DateOnly first, DateOnly last)
     {
@@ -231,11 +241,13 @@ internal sealed partial class WorkspaceView : UserControl
         Grid.SetColumnSpan(DateGroup, s.Compact ? 2 : 1);
         DateGroup.HorizontalAlignment = s.Compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         DateLabel.MinWidth = s.Compact ? 0 : 102;
-        DateLabel.Content = s.Compact ? s.Selected.ToString("M月d日 ddd", ZhCulture)
-            : s.Selected.ToString("yyyy年M月");
+        DateLabel.Content = s.Compact ? s.Anchor.ToString("M月d日 ddd", ZhCulture)
+            : s.Anchor.ToString("yyyy年M月");
         _interval.Text = s.Start.Year == s.End.Year
             ? $"{s.Start:M/d} – {s.End:M/d}" : $"{s.Start:yyyy/M/d} – {s.End:yyyy/M/d}";
-        AutomationProperties.SetName(DateLabel, $"{(s.Selected == today ? "今天" : "选中")} {s.Selected:yyyy-MM-dd}");
+        // "选中" is only true while the user has a picked day; after paging nobody is selected.
+        var kind = s.Anchor == today ? "今天" : s.Selected == s.Anchor ? "选中" : "";
+        AutomationProperties.SetName(DateLabel, $"{kind} {s.Anchor:yyyy-MM-dd}".Trim());
         AutomationProperties.SetName(Today, $"回到今天 {today:yyyy-MM-dd}");
         WorkspaceIcons.Set(FormToggle, s.Compact ? WorkspaceIcons.Expand : WorkspaceIcons.Collapse, s.Compact ? "展开" : "收起");
         CompactAdd.IsVisible = Quick.IsVisible = s.Compact;
@@ -294,7 +306,7 @@ internal sealed partial class WorkspaceView : UserControl
     private static bool ShouldAnimate(WorkspaceState previous, WorkspaceState current)
     {
         if (previous.Compact != current.Compact) return true;
-        if (previous.Selected != current.Selected || previous.Start != current.Start || previous.End != current.End) return true;
+        if (previous.Anchor != current.Anchor || previous.Start != current.Start || previous.End != current.End) return true;
         return !current.Compact && previous.Mode != current.Mode;
     }
 
@@ -305,7 +317,7 @@ internal sealed partial class WorkspaceView : UserControl
         if (!modeChange)
         {
             offsetY = 0;
-            if (previous.Selected != current.Selected) offsetX = previous.Selected < current.Selected ? 6 : -6;
+            if (previous.Anchor != current.Anchor) offsetX = previous.Anchor < current.Anchor ? 6 : -6;
             else if (previous.Start != current.Start) offsetX = previous.Start < current.Start ? 6 : -6;
             else if (previous.End != current.End) offsetX = previous.End < current.End ? 6 : -6;
         }

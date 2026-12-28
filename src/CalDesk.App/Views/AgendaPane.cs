@@ -472,25 +472,62 @@ internal sealed partial class AgendaPane : UserControl
             Add(task.Day!.Value, TaskControl(task, today));
         foreach (var (day, controls) in groups)
         {
+            // Every heading names the weekday (周X) so 今天/明天 need no mental arithmetic either.
             var heading = (day.DayNumber - today.DayNumber) switch
             {
-                0 => $"今天 · {day:MM月dd日}",
-                1 => $"明天 · {day:MM月dd日}",
-                2 => $"后天 · {day:MM月dd日}",
+                0 => $"今天 · {day.ToString("MM月dd日 ddd", ZhCulture)}",
+                1 => $"明天 · {day.ToString("MM月dd日 ddd", ZhCulture)}",
+                2 => $"后天 · {day.ToString("MM月dd日 ddd", ZhCulture)}",
                 _ => day.ToString(day.Year == today.Year ? "M月d日 ddd" : "yyyy年M月d日 ddd", ZhCulture)
             };
-            _rows.Children.Add(new TextBlock { Tag = "date-heading", Text = heading, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 6, 0, 0) });
+            _rows.Children.Add(DateHeading(heading, day == today));
             foreach (var control in controls) _rows.Children.Add(control);
         }
         AddSection("无日期", tasks.Where(x => !History(x.Row) && x.Day == null), today);
         AddSection("已完成", tasks.Where(x => History(x.Row)), today);
     }
 
+    /// <summary>A plain SemiBold line for most days; today gets a solid accent pill so it is the first
+    /// thing the eye finds in the list, matching the accent date row of the month grid.</summary>
+    private Control DateHeading(string text, bool today)
+    {
+        var label = new TextBlock
+        {
+            Tag = "date-heading",
+            Text = text,
+            FontWeight = FontWeight.SemiBold,
+            Margin = new Thickness(0, 6, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (!today) return label;
+        label.Margin = default;
+        label.Bind(ForegroundProperty, label.GetResourceObservable("OnAccentBrush"));
+        var pill = new Border
+        {
+            Child = label,
+            Padding = new Thickness(8, 2),
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        pill.Bind(Border.BackgroundProperty, pill.GetResourceObservable("AccentBrush"));
+        return pill;
+    }
+
     private void UpdateSticky()
     {
-        var heading = _rows.Children.OfType<TextBlock>().Where(x => Equals(x.Tag, "date-heading") && x.Bounds.Top <= _scroll.Offset.Y).LastOrDefault();
+        var heading = _rows.Children.Select(HeadingOf).Where(x => x is not null && Equals(x.Tag, "date-heading") && x.Top <= _scroll.Offset.Y).LastOrDefault();
         _sticky.IsVisible = heading != null && _scroll.Offset.Y > 0;
         _sticky.Text = _sticky.IsVisible ? heading?.Text : null;
+    }
+
+    private sealed record HeadingLine(string? Text, object? Tag, double Top);
+
+    // Today's heading is wrapped in its pill, so look one level down for the text.
+    private HeadingLine? HeadingOf(Control row)
+    {
+        var text = row as TextBlock ?? (row as Border)?.Child as TextBlock;
+        return text == null ? null : new(text.Text, text.Tag, text.TranslatePoint(default, _rows)?.Y ?? double.NaN);
     }
 
     private static string TaskKey(WorkspaceTask task) => $"{task.List.AccountId}|{task.List.RemoteUrl}|{task.Row.Href}|{task.Row.Uid}";

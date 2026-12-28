@@ -102,9 +102,8 @@ internal sealed partial class CalendarPane : UserControl
             };
             if (i >= 5) header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("MutedForegroundBrush"));
             else header.Bind(TextBlock.ForegroundProperty, header.GetResourceObservable("ForegroundBrush"));
-            var headerCell = new Border { Child = header, Background = Brushes.Transparent };
-            if (i >= 5) headerCell.Bind(Border.BackgroundProperty, headerCell.GetResourceObservable("WeekendOverlayBrush"));
-            headers.Children.Add(headerCell);
+            // Weekends differ by text colour only; shading is reserved for days outside the shown month.
+            headers.Children.Add(new Border { Child = header, Background = Brushes.Transparent });
         }
         outer.Children.Add(headers);
         var days = new UniformGrid { Columns = 7, Rows = 6 };
@@ -196,16 +195,17 @@ internal sealed partial class CalendarPane : UserControl
     {
         var isToday = day == today;
         var isSelected = day == state.Selected;
-        var inMonth = day.Month == state.Selected.Month;
+        var inMonth = day.Month == state.Anchor.Month && day.Year == state.Anchor.Year;
         var isWeekend = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
         var todayOrSelected = isToday || isSelected;
+        // Neighbouring-month days are set apart by their shaded cell alone: dimming their ink as well
+        // dropped it below the 4.5:1 target on that shading.
         var number = new TextBlock
         {
             Text = day.Day.ToString(System.Globalization.CultureInfo.InvariantCulture),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = todayOrSelected ? FontWeight.SemiBold : FontWeight.Normal,
-            Opacity = inMonth || todayOrSelected ? 1 : 0.55
+            FontWeight = isToday ? FontWeight.Bold : isSelected ? FontWeight.SemiBold : FontWeight.Normal
         };
         if (isToday)
             number.Bind(ForegroundProperty, number.GetResourceObservable("OnAccentBrush"));
@@ -223,10 +223,28 @@ internal sealed partial class CalendarPane : UserControl
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (isToday)
-            dateBadge.Bind(Border.BackgroundProperty, dateBadge.GetResourceObservable("AccentBrush"));
-        else if (isSelected)
+        // Today's circle is absorbed by the accent date row MonthRows paints, so only a picked day gets one.
+        if (!isToday && isSelected)
             dateBadge.Bind(Border.BackgroundProperty, dateBadge.GetResourceObservable("AccentSoftBrush"));
+        var leading = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(dateBadge, Dock.Left);
+        leading.Children.Add(dateBadge);
+        if (LunarDate.Label(day) is { } lunarText)
+        {
+            // 农历 sits to the right of the day number; it trims rather than pushing the "+N" counter away.
+            var lunar = new TextBlock
+            {
+                Text = lunarText,
+                Tag = "lunar",
+                Margin = new Thickness(4, 0, 2, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            lunar.Bind(TextBlock.FontSizeProperty, lunar.GetResourceObservable("FontSmall"));
+            lunar.Bind(TextBlock.ForegroundProperty, lunar.GetResourceObservable(isToday ? "OnAccentBrush" : "MutedForegroundBrush"));
+            leading.Children.Add(lunar);
+        }
         var border = new Border
         {
             Background = Brushes.Transparent,
@@ -240,7 +258,7 @@ internal sealed partial class CalendarPane : UserControl
         else if (isSelected) ToolTip.SetTip(number, "选中日期");
         else if (isWeekend) ToolTip.SetTip(number, "周末");
         Avalonia.Automation.AutomationProperties.SetAutomationId(number, $"WorkspaceDay-{day:yyyy-MM-dd}");
-        var stack = new MonthRows(dateBadge, events.Count, () => actions.OpenDay(day));
+        var stack = new MonthRows(leading, events.Count, isToday, () => actions.OpenDay(day));
         border.Child = stack;
         var take = Math.Min(6, events.Count);
         for (var i = 0; i < take; i++)
@@ -259,7 +277,8 @@ internal sealed partial class CalendarPane : UserControl
         }
         border.Bind(Border.BorderBrushProperty, border.GetResourceObservable(isToday ? "TodayBorderBrush" : isSelected ? "AccentBrush" : "BorderBrush"));
         if (isToday) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoftBrush"));
-        else if (isWeekend) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("WeekendOverlayBrush"));
+        // Weekends stay plain; days belonging to the neighbouring months recede into a shaded band.
+        else if (!inMonth) border.Bind(Border.BackgroundProperty, border.GetResourceObservable("OutsideMonthBrush"));
         ContextMenu? menu = null;
         border.ContextRequested += (_, e) =>
         {
@@ -286,7 +305,7 @@ internal sealed partial class CalendarPane : UserControl
         private readonly Action? _openDay;
         private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
-        public MonthRows(Control dateBadge, int total, Action? openDay = null)
+        public MonthRows(Control leading, int total, bool today, Action? openDay = null)
         {
             _total = total;
             _openDay = openDay;
@@ -294,9 +313,13 @@ internal sealed partial class CalendarPane : UserControl
             var header = new DockPanel { ClipToBounds = true };
             DockPanel.SetDock(_more, Dock.Right);
             header.Children.Add(_more);
-            header.Children.Add(dateBadge);
-            Children.Add(header);
-            _more.Bind(ForegroundProperty, _more.GetResourceObservable("MutedForegroundBrush"));
+            header.Children.Add(leading);
+            // Today is marked by its whole date row in solid accent rather than a small circle, so the
+            // current day stands out at a glance across six weeks of cells.
+            var bar = new Border { Child = header, CornerRadius = new CornerRadius(today ? 3 : 0) };
+            if (today) bar.Bind(Border.BackgroundProperty, bar.GetResourceObservable("AccentBrush"));
+            Children.Add(bar);
+            _more.Bind(ForegroundProperty, _more.GetResourceObservable(today ? "OnAccentBrush" : "MutedForegroundBrush"));
             _more.Bind(TextBlock.FontSizeProperty, _more.GetResourceObservable("FontBody"));
             if (_openDay != null)
             {
@@ -999,6 +1022,25 @@ internal sealed partial class CalendarPane : UserControl
             dateBadge.Bind(Border.BorderBrushProperty, dateBadge.GetResourceObservable("TodayBorderBrush"));
         }
 
+        // 农历 to the right of the date, as in the month grid.
+        TextBlock? lunar = null;
+        if (LunarDate.Label(day) is { } lunarText)
+        {
+            lunar = new TextBlock
+            {
+                Text = lunarText,
+                Tag = "lunar",
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            // Unlike the month grid, this label sits next to the accent badge, not on it: today's takes the
+            // accent text colour so it stays readable against the surface in both themes.
+            lunar.Bind(TextBlock.FontSizeProperty, lunar.GetResourceObservable("FontSmall"));
+            lunar.Bind(TextBlock.ForegroundProperty, lunar.GetResourceObservable(isToday ? "AccentTextBrush" : "MutedForegroundBrush"));
+        }
+
         Control content;
         if (isSingleDay)
         {
@@ -1010,6 +1052,7 @@ internal sealed partial class CalendarPane : UserControl
             };
             row.Children.Add(dateBadge);
             row.Children.Add(weekdayText);
+            if (lunar != null) row.Children.Add(lunar);
             if (isToday)
             {
                 var todayTag = new TextBlock { Text = "今天", VerticalAlignment = VerticalAlignment.Center };
@@ -1029,6 +1072,9 @@ internal sealed partial class CalendarPane : UserControl
         }
         else
         {
+            var dateRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            dateRow.Children.Add(dateBadge);
+            if (lunar != null) dateRow.Children.Add(lunar);
             var stack = new StackPanel
             {
                 Spacing = 2,
@@ -1036,7 +1082,7 @@ internal sealed partial class CalendarPane : UserControl
                 VerticalAlignment = VerticalAlignment.Center
             };
             stack.Children.Add(weekdayText);
-            stack.Children.Add(dateBadge);
+            stack.Children.Add(dateRow);
             content = stack;
         }
 

@@ -47,6 +47,8 @@
     <SolidColorBrush x:Key="PressedOverlayBrush"     Color="#22000000" />
     <SolidColorBrush x:Key="DayCardBrush"            Color="#0D000000" />
     <SolidColorBrush x:Key="WeekendOverlayBrush"     Color="#14000000" />
+    <!-- 月视图里属于相邻月份的日期格：比 Surface 略深、不透明，周末不再单独着色。 -->
+    <SolidColorBrush x:Key="OutsideMonthBrush"       Color="#FFF1F3F9" />
 
     <!-- scrollbar -->
     <SolidColorBrush x:Key="ScrollBarThumbBrush"      Color="#59646E7A" />

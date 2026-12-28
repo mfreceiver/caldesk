@@ -45,7 +45,7 @@ public sealed class WorkspaceInteractionTests
                 window.MouseUp(end, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
             }
-            var target = new DateOnly(view.State.Selected.Year, view.State.Selected.Month, 10);
+            var target = new DateOnly(view.State.Anchor.Year, view.State.Anchor.Month, 10);
             Drag(target, target);
             Assert.Equal(target, view.State.Selected);
             if (doubleClick)

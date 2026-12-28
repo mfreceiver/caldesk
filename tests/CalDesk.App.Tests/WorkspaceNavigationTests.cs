@@ -25,12 +25,14 @@ public sealed class WorkspaceNavigationTests
         Assert.Equal(new DateOnly(2027, 1, 2), nav.Current.End);
         nav.Compact = false;
         nav.Show(WorkspaceMode.Month, new DateOnly(2024, 1, 31));
+        Assert.Null(nav.Current.Selected);                     // showing a month is not picking a day in it
         nav.Move(1);
-        Assert.Equal(new DateOnly(2024, 2, 29), nav.Current.Selected);
+        Assert.Equal(new DateOnly(2024, 2, 29), nav.Current.Anchor);
+        Assert.Null(nav.Current.Selected);
         Assert.Equal(DayOfWeek.Monday, nav.Current.Start.DayOfWeek);
         Assert.Equal(41, nav.Current.End.DayNumber - nav.Current.Start.DayNumber);
         nav.Tick(date.AddDays(1));
-        Assert.Equal(new DateOnly(2024, 2, 29), nav.Current.Selected);
+        Assert.Equal(new DateOnly(2024, 2, 29), nav.Current.Anchor);
         nav.Compact = true;
         Assert.Equal(date.AddDays(1), nav.Current.Start);
         nav.Move(-1);
@@ -444,7 +446,9 @@ public sealed class WorkspaceNavigationTests
                 Assert.NotNull(ToolTip.GetTip(button));
                 Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(button)));
             }
-            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"明天 · {date.AddDays(1):MM月dd日}");
+            var zh = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"明天 · {date.AddDays(1).ToString("MM月dd日 ddd", zh)}");
+            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"今天 · {date.ToString("MM月dd日 ddd", zh)}");
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "待上传");
             var eventButton = view.GetVisualDescendants().OfType<Button>().Single(b => b.Content is DockPanel line && line.Children.OfType<TextBlock>().Any(t => t.Text == "产品设计讨论"));
             var taskTitle = view.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && Equals(b.Content, "整理客户反馈"));
