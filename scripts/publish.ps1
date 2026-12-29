@@ -48,3 +48,6 @@ if ($files.Count -ne 1 -or $files[0].Name -ne "CalDesk.exe") {
 $mb = [math]::Round((Get-Item (Join-Path $releaseDir "CalDesk.exe")).Length / 1MB, 2)
 Write-Host "==> OK: $releaseDir\CalDesk.exe  ($mb MB)" -ForegroundColor Green
 Write-Host "    (单文件、framework-dependent —— 目标机需要安装 x64 .NET Runtime 11)"
+
+dotnet msbuild scripts/package.proj -nologo
+if ($LASTEXITCODE -ne 0) { throw "CalDesk.zip 打包失败" }

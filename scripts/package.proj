@@ -1,0 +1,15 @@
+<Project DefaultTargets="Package">
+  <!-- Both publish scripts verify that release contains only CalDesk.exe first. -->
+  <PropertyGroup>
+    <Root>$(MSBuildThisFileDirectory)..</Root>
+    <PackageDir>$(Root)/.build/dist</PackageDir>
+  </PropertyGroup>
+  <Target Name="Package">
+    <MakeDir Directories="$(PackageDir)" />
+    <ZipDirectory SourceDirectory="$(Root)/release" DestinationFile="$(PackageDir)/CalDesk.zip" Overwrite="true" />
+    <GetFileHash Files="$(Root)/release/CalDesk.exe;$(PackageDir)/CalDesk.zip" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="Assets" />
+    </GetFileHash>
+    <Message Importance="high" Text="%(Assets.Identity) SHA-256 %(Assets.FileHash)" />
+  </Target>
+</Project>

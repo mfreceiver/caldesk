@@ -61,3 +61,5 @@ fi
 size=$(du -h "$root/release/CalDesk.exe" | cut -f1)
 echo "✅ OK: $root/release/CalDesk.exe ($size)"
 echo "   单文件、framework-dependent —— 目标机需要安装 x64 .NET Runtime 11"
+
+dotnet msbuild scripts/package.proj -nologo

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -195,6 +196,87 @@ public sealed class ReleaseClientTests : IDisposable
         Assert.Equal(new AppRelease(new Version(1, 10, 0), "版本说明", Digest), release);
         await client.DownloadAsync(release!, Destination, ct);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(Destination, ct));
+    }
+
+    private static byte[] Archive(params string[] names)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var name in names)
+            {
+                using var stream = zip.CreateEntry(name).Open();
+                stream.Write(Payload);
+            }
+        }
+        return buffer.ToArray();
+    }
+
+    private static HttpContent DualMetadata(string zipHash) => JsonContent.Create(new
+    {
+        tag_name = "v2.0.0",
+        draft = false,
+        prerelease = false,
+        assets = new[]
+        {
+            new { name = "CalDesk.exe", digest = "sha256:" + Digest },
+            new { name = "CalDesk.zip", digest = "sha256:" + zipHash }
+        }
+    });
+
+    [Fact]
+    public async Task PrefersZipAndReportsOnlyNetworkBytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var zip = Archive("CalDesk.exe");
+        using var http = new HttpClient(new Handler(request =>
+        {
+            if (request.RequestUri!.Host == "api.github.com")
+                return DualMetadata(Convert.ToHexString(SHA256.HashData(zip)));
+            Assert.Equal("https://github.com/mfreceiver/caldesk/releases/download/v2.0.0/CalDesk.zip", request.RequestUri.AbsoluteUri);
+            return new ByteArrayContent(zip);
+        }));
+        var client = new ReleaseClient(http);
+        var release = await client.CheckAsync(Current, ct);
+        var recorder = new Recorder();
+        await client.DownloadAsync(release!, Destination, ct, recorder);
+        Assert.Equal(zip.Length, recorder.Samples.Last().Received);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(Destination, ct));
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Fact]
+    public async Task InvalidZipMetadataDoesNotSilentlyDowngrade()
+    {
+        using var http = new HttpClient(new Handler(_ => DualMetadata("bad")));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ReleaseClient(http).CheckAsync(Current, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("zip hash")]
+    [InlineData("exe hash")]
+    [InlineData("invalid")]
+    [InlineData("extra")]
+    [InlineData("nested")]
+    [InlineData("empty")]
+    public async Task RejectsBadZipAndCleansUp(string failure)
+    {
+        var zip = failure switch
+        {
+            "invalid" => Payload,
+            "extra" => Archive("CalDesk.exe", "extra"),
+            "nested" => Archive("folder/CalDesk.exe"),
+            "empty" => Archive(),
+            _ => Archive("CalDesk.exe")
+        };
+        var hash = Convert.ToHexString(SHA256.HashData(zip));
+        var release = new AppRelease(Current, "", failure == "exe hash" ? hash : Digest,
+            failure == "zip hash" ? Digest : hash);
+        using var http = new HttpClient(new Handler(_ => new ByteArrayContent(zip)));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ReleaseClient(http).DownloadAsync(release, Destination, TestContext.Current.CancellationToken));
+        Assert.Empty(Directory.GetFiles(_directory));
     }
 
     [Theory]

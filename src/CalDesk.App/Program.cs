@@ -79,13 +79,15 @@ public static partial class Program
         // decision (tray menu, lifecycle). The UI-thread hook is registered in App (§7.1).
         return BuildAvaloniaApp<App>()
             .AfterSetup(builder => ((App)builder.Instance!).WatchRestoreRequests(restore))
-            .UsePlatformDetect()
+            .UseHarfBuzz()
+            .UseWin32()
+            .UseSkia()
             .StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
     }
 
     /// <summary>
     /// Builder configuration shared by the production entry point and the headless tests:
-    /// <see cref="Main"/> adds the detected desktop platform and the desktop lifetime here,
+    /// <see cref="Main"/> adds the Windows platform and the desktop lifetime here,
     /// the tests take the same configuration with their own application type and select the
     /// headless platform instead.
     /// </summary>
