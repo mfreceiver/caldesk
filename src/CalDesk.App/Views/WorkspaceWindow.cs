@@ -16,6 +16,7 @@ namespace CalDesk.App.Views;
 internal sealed class WorkspaceWindow : Window
 {
     private const string BrandGlyph = "M3 3.5H11A1.5 1.5 0 0 1 12.5 5V11A1.5 1.5 0 0 1 11 12.5H3A1.5 1.5 0 0 1 1.5 11V5A1.5 1.5 0 0 1 3 3.5Z M1.5 6.4H12.5 M4.4 2V4.1 M9.6 2V4.1";
+    internal const double CompactWidth = 320;
     private const string ResizeGripGlyph = "M12 4L4 12 M12 8.2L8.2 12";
     private readonly TextBlock _dragArea;
     private readonly Button _minimize;
@@ -32,9 +33,9 @@ internal sealed class WorkspaceWindow : Window
         _addTodo = addTodo;
         _refresh = refresh;
         Title = "CalDesk";
-        Width = 340;
+        Width = CompactWidth;
         Height = 520;
-        MinWidth = 320;
+        MinWidth = CompactWidth;
         MinHeight = 400;
         CalendarGadgetChrome.Configure(this);
         this.Bind(BackgroundProperty, this.GetResourceObservable("HeaderBrush"));

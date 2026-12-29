@@ -140,8 +140,8 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
     private void MigrateLegacyGeometry()
     {
         var settings = _settings.Current;
-        var changed = Migrate(settings.CompactWorkspaceGeometry, settings.WindowWidth, settings.WindowHeight,
-            settings.WindowLeftPx, settings.WindowTopPx, settings.WindowLeft, settings.WindowTop, new Size(340, 520));
+        var changed = Migrate(settings.CompactWorkspaceGeometry, WorkspaceWindow.CompactWidth, settings.WindowHeight,
+            settings.WindowLeftPx, settings.WindowTopPx, settings.WindowLeft, settings.WindowTop, new Size(WorkspaceWindow.CompactWidth, 520));
         changed |= Migrate(settings.ExpandedWorkspaceGeometry, settings.MonthWindowWidth, settings.MonthWindowHeight,
             settings.MonthWindowLeftPx, settings.MonthWindowTopPx, settings.MonthWindowLeft, settings.MonthWindowTop, new Size(1200, 800));
         if (changed) Save();
@@ -170,9 +170,12 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
             var geometry = Geometry;
             var metrics = WindowMetrics.Snapshot(_window);
             var currentScreen = WindowBoundsGuard.ScreenOf(metrics.FrameRect(_window.Position), _platform.Screens);
-            _window.MinWidth = compact ? 320 : 760;
-            _window.Width = Math.Max(_window.MinWidth, Valid(geometry.Width) ?? (compact ? 340 : 1200));
-            _window.Height = Valid(geometry.Height) ?? (compact ? 520 : 800);
+            if (!compact) _window.MaxWidth = double.PositiveInfinity;
+            _window.MinWidth = compact ? WorkspaceWindow.CompactWidth : 760;
+            if (compact) _window.MaxWidth = WorkspaceWindow.CompactWidth;
+            var preferred = PreferredSize(geometry, compact);
+            _window.Width = preferred.Width;
+            _window.Height = preferred.Height;
             if (geometry.LeftPx is { } x && geometry.TopPx is { } y) _window.Position = new PixelPoint(x, y);
             else if (!compact && currentScreen is { } screen)
             {
@@ -180,7 +183,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
                 var area = screen.WorkingArea;
                 var placed = WindowBoundsGuard.PlaceInside(area.CenterRect(frame), area);
                 var size = WindowBoundsGuard.ClientSizeFor(placed.Size, metrics.FrameExtra, screen.Scaling);
-                _window.Width = Math.Max(_window.MinWidth, size.Width);
+                _window.Width = ClampWidth(size.Width);
                 _window.Height = Math.Max(_window.MinHeight, size.Height);
                 _window.Position = placed.Position;
                 geometry.LeftPx = placed.X;
@@ -193,12 +196,22 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         ClampLater();
     }
 
+    private Size PreferredSize(WorkspaceGeometry geometry, bool compact) => new(
+        compact ? WorkspaceWindow.CompactWidth : ClampWidth(Valid(geometry.Width) ?? 1200),
+        Valid(geometry.Height) ?? (compact ? 520 : 800));
+
+    private double ClampWidth(double width) => Math.Clamp(width, _window.MinWidth, _window.MaxWidth);
+
     private static double? Valid(double? value) => value is > 0 && double.IsFinite(value.Value) ? value : null;
 
     private void CommitGeometry(Size? size, ResizeSession.UserMove? move)
     {
         var geometry = Geometry;
-        if (size is { } s) { geometry.Width = s.Width; geometry.Height = s.Height; }
+        if (size is { } s)
+        {
+            geometry.Width = ClampWidth(s.Width);
+            geometry.Height = s.Height;
+        }
         if (move is { } m) { geometry.LeftPx = m.Position.X; geometry.TopPx = m.Position.Y; }
         else if (size.HasValue && (!geometry.LeftPx.HasValue || !geometry.TopPx.HasValue) &&
                  _window.IsVisible && _window.WindowState == WindowState.Normal)
@@ -223,8 +236,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         var geometry = Geometry;
         if (geometry.LeftPx is not { } x || geometry.TopPx is not { } y) return;
         var compact = _settings.Current.WorkspaceCompact;
-        var size = new Size(Valid(geometry.Width) ?? (compact ? 340 : 1200),
-            Valid(geometry.Height) ?? (compact ? 520 : 800));
+        var size = PreferredSize(geometry, compact);
         var origin = new PixelPoint(x, y);
         var metrics = WindowMetrics.Snapshot(_window);
         var screen = WindowBoundsGuard.ScreenOf(metrics.FrameRect(origin), _platform.Screens);
@@ -232,7 +244,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         var preferred = WindowBoundsGuard.FrameRect(origin, size + metrics.FrameExtra, screen.Value.Scaling);
         if (WindowBoundsGuard.RecoveryArea(preferred, _platform.Screens) is not null ||
             WindowBoundsGuard.Clamp(preferred, _platform.Screens).Position != origin) return;
-        _window.Width = Math.Max(_window.MinWidth, size.Width);
+        _window.Width = size.Width;
         _window.Height = Math.Max(_window.MinHeight, size.Height);
         _window.Position = origin;
     }
@@ -250,7 +262,7 @@ internal sealed class WorkspaceWindowCoordinator : IDisposable
         if (clamped.Size != rect.Size)
         {
             var size = WindowBoundsGuard.ClientSizeFor(clamped.Size, metrics.FrameExtra, metrics.Scaling);
-            _window.Width = Math.Max(_window.MinWidth, size.Width);
+            _window.Width = ClampWidth(size.Width);
             _window.Height = Math.Max(_window.MinHeight, size.Height);
         }
     }
